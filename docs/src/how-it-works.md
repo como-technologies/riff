@@ -1572,7 +1572,7 @@ each policy, an action that comes with a proof is marked in the log.
 - The steps that can lose work, on this host or on another one with
   `--host`: end a session (`riff daemon end NAME`, and `x` in the
   Sessions tab), `riff host leave --now`, `riff lead restart`, the
-  removal of a folder with its work
+  removal of a folder or of its clone with its work
   (`riff daemon sweep --remove NAME --force`), and a take-over
   (`riff takeover`, and `t` in the Sessions tab).
 - Your keys: the add of a second key, and the removal of a device. Your

@@ -6793,13 +6793,23 @@ of this part when they merge.
   when it has a `NAME=` in it. So the filter can hide more than a
   secret, and never less.
 - **01M7GA9BC2DR4C87YSZZGKNY22** The sweep of 01M7DZ4E02PX5Y0WMHFCJ9KS14
-  also removes the folder of a work session `issue-N` that does not run
-  when the branch `worktree-issue-N` on `origin` holds the commit of the
-  file `head` of the folder (01M7GA96FQS4PR0X6RNPMCT2V5): the branch is
-  at that commit or after it. It asks the forge for one compare of the
-  two, also while the pull request or the issue is open. A folder with
-  no file `head`, or whose commit the branch does not hold, stays as
-  before. The folder of a verify does not go by this rule.
+  also removes the clone `clone/` of the folder of a work session
+  `issue-N` that does not run, with its build, when the branch
+  `worktree-issue-N` on `origin` holds the commit of the file `head` of
+  the folder (01M7GA96FQS4PR0X6RNPMCT2V5): the branch is at that commit
+  or after it. It asks the forge for one compare of the two, also while
+  the pull request or the issue is open. The transcripts `claude/`,
+  `events.jsonl` and the other files of the folder stay, and go by the
+  rules of 01M7DZ4E02PX5Y0WMHFCJ9KS14. A folder with no clone asks the
+  forge nothing by this rule. A folder with no file `head`, or whose
+  commit the branch does not hold, keeps its clone. The folder of a
+  verify does not lose its clone by this rule.
+- **01M8J1JY9DE593K1RCEXKN7JJ5** At the end of each session that is no
+  lead, for example a work session or a verify, the daemon removes the
+  build folder `clone/target` of the folder of the session, before it
+  tells the end. The clone, `claude/`, `events.jsonl` and the other
+  files of the folder stay. A fault of the removal stops no step: the
+  log of the daemon says why.
 
 ### riff relay
 
@@ -7706,6 +7716,10 @@ of this part when they merge.
   look after a start of the daemon that sees the free disk below the
   floor posts a note. When a look sees the free disk at or above the
   floor again, the starts that wait for room look at once.
+- **01M8J1JYBYNPJRDS6T7FTX5V6C** With `--clone-only`, `riff daemon sweep
+  --remove NAME` removes only the clone `clone/` of the folder, with its
+  build, after the checks of 01M5P26VW5GBJDQZGEYW9A77Y0. The transcripts
+  `claude/`, `events.jsonl` and the other files of the folder stay.
 
 ### The lead, the view and the takeover
 

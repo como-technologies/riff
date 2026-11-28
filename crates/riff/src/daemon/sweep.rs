@@ -1,15 +1,20 @@
 //! The folders of the sessions of `riff run` and of the waves (#938,
 //! #973, 01M4Z81ARSTAK8HR96S084SDFD, 01M53NJ5V27BCHDNHK2THQQZZQ,
 //! 01M53NJ5Y2CMY5MWF9328KW7DE, 01M7DZ4E02PX5Y0WMHFCJ9KS14,
-//! 01M7GA9BC2DR4C87YSZZGKNY22).
+//! 01M7GA9BC2DR4C87YSZZGKNY22, 01M8J1JY9DE593K1RCEXKN7JJ5,
+//! 01M8J1JYBYNPJRDS6T7FTX5V6C).
 //!
 //! # Design
 //!
 //! Each session of `riff run` and of a wave has a folder of its own,
-//! `ITEM-ID8` in [`crate::run::sessions_dir`]: the clone with its
-//! `target`, often some GB. The daemon removes the folder of each session
-//! that does not run when the work of its branch is over, or is on
-//! `origin` ([`Daemon::sweep`]):
+//! `ITEM-ID8` in [`crate::run::sessions_dir`]: the clone `clone/`, often
+//! some GB, the transcripts `claude/`, the event log `events.jsonl` and
+//! some small files. At the end of a session that is no lead, the daemon
+//! removes the build of its clone, `clone/target` ([`remove_build`],
+//! 01M8J1JY9DE593K1RCEXKN7JJ5). The daemon removes the folder of each
+//! session that does not run when the work of its branch is over, and the
+//! clone of a work session when its work is on `origin`
+//! ([`Daemon::sweep`]):
 //!
 //! - at its start, after it took up its sessions, and then each
 //!   [`EVERY`], also when no wave runs ([`Daemon::sweep_every`]);
@@ -46,15 +51,17 @@
 //! | No pull request, and the issue is closed | goes |
 //! | No pull request, and the issue is open | stays |
 //!
-//! A folder of a work session `issue-N` that stays by the table also goes
-//! when the branch `worktree-issue-N` holds the commit of its file
+//! A folder of a work session `issue-N` that stays by the table loses its
+//! clone when the branch `worktree-issue-N` holds the commit of its file
 //! [`HEAD`]: the session pushed its work (01M7GA9BC2DR4C87YSZZGKNY22). So
-//! the folder of each round of fixes of an open pull request goes soon
+//! the clone of each round of fixes of an open pull request goes soon
 //! after its end. One compare of the forge, from the commit to the branch,
-//! asks it. The folder stays with no file [`HEAD`], for example after a
-//! change of a tracked file that the session did not commit, and when the
-//! branch does not hold the commit. The folder of a verify pushes no work:
-//! the table alone counts for it.
+//! asks it. The rest of the folder stays ([`Part::Clone`]), and goes by
+//! the table or by its age. The clone stays with no file [`HEAD`], for
+//! example after a change of a tracked file that the session did not
+//! commit, and when the branch does not hold the commit. A folder with no
+//! clone asks the forge nothing by this rule. The folder of a verify
+//! pushes no work: the table alone counts for it.
 //!
 //! A folder also goes when it is [`OLD_DAYS`] old, with each fate, and
 //! with no call to the forge. A folder with no file [`REPO`] stays until
@@ -96,7 +103,7 @@
 //!     O -- "none" --> S["it stays, and riff says why"]
 //!     O -- "OWNER/REPO" --> T{"the fate on the forge"}
 //!     T -- "an open pull request, or an open issue" --> H{"a work session,<br/>and the branch holds the commit of its file head?"}
-//!     H -- yes --> D
+//!     H -- yes --> C["riff removes the clone, and says why:<br/>claude/ and events.jsonl stay"]
 //!     H -- no --> K
 //!     T -- "no answer of gh in GH_LIMIT" --> S
 //!     T -- "merged, closed, or the issue closed" --> D
@@ -107,6 +114,10 @@
 //! ([`crate::lead::sweep_old_clones`], 01M7EBBVE6WYKT5JDVASFCYPQQ):
 //! `leads/OWNER-REPO/old-clone` and `old-clone-N`. It skips a lead while
 //! a start of the lead runs.
+//!
+//! `riff daemon sweep --remove NAME` removes one folder on purpose, and
+//! with `--clone-only` only its clone ([`Daemon::remove_one`],
+//! 01M8J1JYBYNPJRDS6T7FTX5V6C).
 //!
 //! A removal goes as the person first. When the person may not delete a
 //! file, for example in a read-only folder or a file of a user of the
@@ -133,7 +144,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Daemon, gh_token};
 use crate::room::Role;
@@ -644,13 +655,107 @@ pub const KEPT_PREFIX: &str = "riff-kept/";
 /// The days after which the sweep deletes a branch of [`KEPT_PREFIX`].
 pub const KEPT_DAYS: u64 = 30;
 
-/// Removes the folder `folder` of a session and its lock. A file of the
-/// container belongs to another user of the user namespace: riff removes
-/// it with `podman unshare` ([`crate::compile_cache::remove`]).
-fn remove_folder(folder: &Path) -> Result<()> {
-    crate::compile_cache::remove(folder)?;
-    let _ = std::fs::remove_file(lock_of(folder));
+/// The clone `clone/` in the folder `folder` of a session. Of the folder,
+/// the container sees only it and the transcripts `claude/`, so the host
+/// follows no link there ([`crate::host_file`]). The sweep only looks at
+/// the clone with no follow of a link, and removes it.
+fn session_clone(folder: &Path) -> PathBuf {
+    folder.join("clone")
+}
+
+/// What a removal takes of the folder of a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Part {
+    /// The folder, with each file in it, and its lock.
+    Folder,
+    /// Only the clone `clone/`, with its build. The transcripts
+    /// `claude/`, `events.jsonl` and the other files of the folder stay
+    /// (01M7GA9BC2DR4C87YSZZGKNY22, 01M8J1JYBYNPJRDS6T7FTX5V6C).
+    Clone,
+}
+
+impl Part {
+    /// The part of `riff daemon sweep --remove NAME`: [`Part::Clone`] with
+    /// `--clone-only`.
+    ///
+    /// ```
+    /// use riff::daemon::sweep::Part;
+    ///
+    /// assert_eq!(Part::of(true), Part::Clone);
+    /// assert_eq!(Part::of(false), Part::Folder);
+    /// ```
+    pub fn of(clone_only: bool) -> Part {
+        if clone_only {
+            Part::Clone
+        } else {
+            Part::Folder
+        }
+    }
+}
+
+/// Removes the part `part` of the folder `folder` of a session. A file of
+/// the container belongs to another user of the user namespace: riff
+/// removes it with `podman unshare` ([`crate::compile_cache::remove`]).
+///
+/// ```
+/// use riff::daemon::sweep::{Part, lock_of, remove};
+///
+/// let sessions = tempfile::tempdir()?;
+/// let folder = sessions.path().join("issue-12-1a2b3c4d");
+/// std::fs::create_dir_all(folder.join("clone/target"))?;
+/// std::fs::create_dir_all(folder.join("claude"))?;
+/// std::fs::write(folder.join("events.jsonl"), "{}\n")?;
+/// std::fs::write(lock_of(&folder), "")?;
+/// remove(&folder, Part::Clone)?;
+/// assert!(!folder.join("clone").exists());
+/// assert!(folder.join("claude").is_dir() && folder.join("events.jsonl").is_file());
+/// assert!(lock_of(&folder).exists());
+/// remove(&folder, Part::Clone)?;
+/// remove(&folder, Part::Folder)?;
+/// assert!(!folder.exists() && !lock_of(&folder).exists());
+/// # Ok::<(), anyhow::Error>(())
+/// ```
+pub fn remove(folder: &Path, part: Part) -> Result<()> {
+    match part {
+        Part::Folder => {
+            crate::compile_cache::remove(folder)?;
+            let _ = std::fs::remove_file(lock_of(folder));
+        }
+        Part::Clone => crate::compile_cache::remove(&session_clone(folder))?,
+    }
     Ok(())
+}
+
+/// Removes the build `clone/target`, often 9 to 18 GB, of the folder
+/// `folder` of a session that ended (01M8J1JY9DE593K1RCEXKN7JJ5). The
+/// clone stays. It gives the path of the build when it was there. A link
+/// there goes, and not the place that it names.
+///
+/// ```
+/// use riff::daemon::sweep::remove_build;
+///
+/// let folder = tempfile::tempdir()?;
+/// let build = folder.path().join("clone/target");
+/// std::fs::create_dir_all(build.join("debug"))?;
+/// std::fs::write(build.join("debug/riff"), "a build")?;
+/// std::fs::write(folder.path().join("clone/main.rs"), "fn main() {}\n")?;
+/// assert_eq!(remove_build(folder.path())?, Some(build.clone()));
+/// assert!(!build.exists() && folder.path().join("clone/main.rs").is_file());
+/// assert_eq!(remove_build(folder.path())?, None);
+/// let other = tempfile::tempdir()?;
+/// std::os::unix::fs::symlink(other.path(), &build)?;
+/// assert_eq!(remove_build(folder.path())?, Some(build.clone()));
+/// assert!(build.symlink_metadata().is_err() && other.path().is_dir());
+/// # Ok::<(), anyhow::Error>(())
+/// ```
+pub fn remove_build(folder: &Path) -> Result<Option<PathBuf>> {
+    let build = session_clone(folder).join("target");
+    if build.symlink_metadata().is_err() {
+        return Ok(None);
+    }
+    crate::compile_cache::remove(&build)?;
+    Ok(Some(build))
 }
 
 /// A branch of [`KEPT_PREFIX`] of `origin` with the date of its tip, as
@@ -891,10 +996,10 @@ impl Drop for InJob {
 pub struct Swept {
     /// The folder.
     pub folder: PathBuf,
-    /// Why riff removed the folder, or why it kept a folder for a fault:
-    /// no file [`REPO`], or no answer of the forge.
+    /// Why riff removed the folder or its clone, or why it kept a folder
+    /// for a fault: no file [`REPO`], or no answer of the forge.
     pub line: String,
-    /// True when the folder stays.
+    /// True when riff kept the folder for a fault, and removed nothing.
     pub kept: bool,
     /// The repository whose lead gets this line in its digest: the sweep
     /// deleted an old `riff-kept` branch (01M5NVKNS35SC8P514GYDJSRQM).
@@ -943,12 +1048,13 @@ impl<R: Runtime + 'static> Daemon<R> {
     }
 
     /// Removes the folder of each session that does not run, when its
-    /// fate on the forge says so or when it is [`OLD_DAYS`] old: see the
+    /// fate on the forge says so or when it is [`OLD_DAYS`] old, and the
+    /// clone of each work session whose work is on `origin`: see the
     /// design. With `repo`, only the folders of that repository. With no
     /// `repo`, also each old clone of a lead that stayed at a start of the
     /// lead (`Daemon::sweep_old_clones`). It gives a line for each folder
-    /// that it removed, and for each folder that it kept for a fault, with
-    /// the reason.
+    /// or clone that it removed, and for each folder that it kept for a
+    /// fault, with the reason.
     pub async fn sweep(&self, repo: Option<&str>) -> Vec<Swept> {
         let _one = self.folders.sweep.lock().await;
         let mut swept = Vec::new();
@@ -1073,8 +1179,9 @@ impl<R: Runtime + 'static> Daemon<R> {
             .collect()
     }
 
-    /// Sweeps the folder `folder`: why it went, or why it stays for a
-    /// fault. `None` when it stays and its work is not over. It looks into
+    /// Sweeps the folder `folder`: why it or its clone went, or why it
+    /// stays for a fault. `None` when it stays and its work is not over,
+    /// and keeps its clone. It looks into
     /// no clone (01M7DZ4E02PX5Y0WMHFCJ9KS14): it reads the file [`REPO`] of
     /// the folder, the [`age`] of the folder, and the forge.
     async fn sweep_folder(
@@ -1112,7 +1219,7 @@ impl<R: Runtime + 'static> Daemon<R> {
         // An old folder goes with no call to the forge.
         if age(folder).is_some_and(|age| age >= OLD) {
             let gone = folder.to_owned();
-            blocking(move || remove_folder(&gone)).await?;
+            blocking(move || remove(&gone, Part::Folder)).await?;
             return Ok(swept(
                 text::swept(folder, &text::swept_old(OLD_DAYS)),
                 false,
@@ -1151,32 +1258,38 @@ impl<R: Runtime + 'static> Daemon<R> {
                 return Ok(swept(line, true));
             }
         };
-        let over = match text::swept_why(issue, &fate) {
-            Some(over) => Some(over),
-            None => match self.pushed(folder, item, &repo).await {
-                Ok(over) => over,
-                Err(e) => {
-                    let line = text::swept_forge_failed(folder, &format!("{e:#}"));
-                    return Ok(swept(line, true));
-                }
-            },
+        if let Some(over) = text::swept_why(issue, &fate) {
+            self.folders.stays(folder, false);
+            let gone = folder.to_owned();
+            blocking(move || remove(&gone, Part::Folder)).await?;
+            return Ok(swept(text::swept(folder, &over), false));
+        }
+        // The folder stays. The clone of a session that pushed its work
+        // goes (01M7GA9BC2DR4C87YSZZGKNY22).
+        let pushed = match self.pushed(folder, item, &repo).await {
+            Ok(pushed) => pushed,
+            Err(e) => {
+                let line = text::swept_forge_failed(folder, &format!("{e:#}"));
+                return Ok(swept(line, true));
+            }
         };
-        self.folders.stays(folder, over.is_none());
-        let Some(over) = over else {
+        self.folders.stays(folder, true);
+        let Some(over) = pushed else {
             return Ok(None);
         };
         let gone = folder.to_owned();
-        blocking(move || remove_folder(&gone)).await?;
-        Ok(swept(text::swept(folder, &over), false))
+        blocking(move || remove(&gone, Part::Clone)).await?;
+        Ok(swept(text::clone_removed(folder, &over), false))
     }
 
-    /// Why the folder `folder` of `item`, whose session does not run, goes
-    /// while its work is open: `item` is a work item, and its branch on
-    /// the forge holds the commit of the file [`HEAD`] of the folder
-    /// (01M7GA9BC2DR4C87YSZZGKNY22). `None` for the folder of a verify,
-    /// with no file [`HEAD`], or when the branch does not hold the commit.
+    /// Why the clone of the folder `folder` of `item`, whose session does
+    /// not run, goes while its work is open: `item` is a work item, and
+    /// its branch on the forge holds the commit of the file [`HEAD`] of
+    /// the folder (01M7GA9BC2DR4C87YSZZGKNY22). `None` for the folder of a
+    /// verify, with no clone, with no file [`HEAD`], or when the branch
+    /// does not hold the commit.
     async fn pushed(&self, folder: &Path, item: &str, repo: &str) -> Result<Option<String>> {
-        if Role::of(item) != Role::Work {
+        if Role::of(item) != Role::Work || session_clone(folder).symlink_metadata().is_err() {
             return Ok(None);
         }
         let Some(head) = head_of(folder) else {
@@ -1187,13 +1300,14 @@ impl<R: Runtime + 'static> Daemon<R> {
         Ok(holds.then(|| text::swept_pushed(&head, &branch)))
     }
 
-    /// Removes the folder `name` of one ended session on purpose
-    /// (01M5P26VW5GBJDQZGEYW9A77Y0): it never removes a session that
-    /// runs. The folder of an ended session of an item that runs again
-    /// can go (01M7GCESN7RY3GW6ZPP9PBM87D). With no `force`, the pull
-    /// request of its work must have merged. The leftover work of the
-    /// clone goes with the folder.
-    pub async fn remove_one(&self, name: &str, force: bool) -> Result<String> {
+    /// Removes the part `part` of the folder `name` of one ended session on
+    /// purpose (01M5P26VW5GBJDQZGEYW9A77Y0, 01M8J1JYBYNPJRDS6T7FTX5V6C):
+    /// it never removes a session that runs. The folder of an ended session
+    /// of an item that runs again can go (01M7GCESN7RY3GW6ZPP9PBM87D). With
+    /// no `force`, the pull request of its work must have merged. The
+    /// leftover work of the clone goes with it. With [`Part::Clone`], a
+    /// folder with no clone is an error.
+    pub async fn remove_one(&self, name: &str, force: bool, part: Part) -> Result<String> {
         let _one = self.folders.sweep.lock().await;
         let Some(item) = item_of_folder(name).filter(|_| !name.contains('/')) else {
             bail!("{}", text::remove_bad_name(name));
@@ -1204,6 +1318,9 @@ impl<R: Runtime + 'static> Daemon<R> {
         }
         if self.runs(&folder) {
             bail!("{}", text::remove_runs(name));
+        }
+        if part == Part::Clone && session_clone(&folder).symlink_metadata().is_err() {
+            bail!("{}", text::remove_no_clone(&folder));
         }
         let why = if force {
             text::REMOVE_FORCED.to_owned()
@@ -1224,8 +1341,11 @@ impl<R: Runtime + 'static> Daemon<R> {
             }
         };
         let gone = folder.clone();
-        blocking(move || remove_folder(&gone)).await?;
-        Ok(text::folder_removed(&folder, &why))
+        blocking(move || remove(&gone, part)).await?;
+        Ok(match part {
+            Part::Folder => text::folder_removed(&folder, &why),
+            Part::Clone => text::clone_removed(&folder, &why),
+        })
     }
 
     /// The names of the folders of the sessions that do not run, in order
@@ -1466,14 +1586,29 @@ pub(crate) mod tests {
         assert_eq!(marks(&here), Vec::<PathBuf>::new());
     }
 
-    /// 01M7GA9BC2DR4C87YSZZGKNY22: the folder of an ended work session goes
+    /// Writes the transcripts and the event log of a session in the
+    /// folder `folder`.
+    fn transcripts(folder: &Path) {
+        std::fs::create_dir_all(folder.join("claude/projects")).unwrap();
+        std::fs::write(folder.join("claude/projects/t.jsonl"), "{}\n").unwrap();
+        std::fs::write(folder.join(crate::daemon::EVENTS), "{}\n").unwrap();
+    }
+
+    /// The files of the folder of a session that stay when its clone goes:
+    /// the transcripts, the event log, and the files `repo` and `head`.
+    const SMALL: [&str; 4] = ["claude/projects/t.jsonl", "events.jsonl", REPO, HEAD];
+
+    /// 01M7GA9BC2DR4C87YSZZGKNY22: the clone of an ended work session goes
     /// when its branch on `origin` holds the commit of its file `head`, also
-    /// while its pull request is open. A folder whose commit is not on
-    /// `origin` stays, and goes after the push. A folder with no file
-    /// `head` stays, and so does the folder of a verify. A fault of the
-    /// forge keeps the folder, and says why.
+    /// while its pull request is open. The transcripts, the event log and
+    /// the other files of the folder stay, and go later by the age of the
+    /// folder. A clone whose commit is not on `origin` stays, and goes
+    /// after the push. A folder with no file `head` keeps its clone, and so
+    /// does the folder of a verify. A fault of the forge keeps the clone,
+    /// and says why. A folder with no clone asks the forge nothing.
     #[tokio::test]
-    async fn an_ended_work_session_whose_head_is_on_origin_goes_while_its_pull_request_is_open() {
+    async fn an_ended_work_session_whose_head_is_on_origin_loses_its_clone_while_its_pull_request_is_open()
+     {
         let (pushed, later, fault) = ("1".repeat(40), "2".repeat(40), "5".repeat(40));
         let open: Vec<(u64, Fate)> = (1..=5).map(|n| (n, Fate::Stays)).collect();
         let server = Server::with_fates(&open)
@@ -1483,35 +1618,61 @@ pub(crate) mod tests {
         let (here, server) = with(server).await;
         let gone = folder(&here, "issue-1-00000001");
         note_head(&gone, &pushed).unwrap();
+        transcripts(&gone);
         let not_pushed = folder(&here, "issue-2-00000002");
         note_head(&not_pushed, &later).unwrap();
+        transcripts(&not_pushed);
         let verify = folder(&here, "verify-issue-3-00000003");
         note_head(&verify, &pushed).unwrap();
         let no_head = folder(&here, "issue-4-00000004");
         let failed = folder(&here, "issue-5-00000005");
         note_head(&failed, &fault).unwrap();
+        let fault_line = text::swept_forge_failed(&failed, "gh api compare: HTTP 502");
 
         let swept = here.daemon.sweep(None).await;
 
+        let why = text::swept_pushed(&pushed, "worktree-issue-1");
         assert_eq!(
             lines(swept),
-            [
-                text::swept(&gone, &text::swept_pushed(&pushed, "worktree-issue-1")),
-                text::swept_forge_failed(&failed, "gh api compare: HTTP 502"),
-            ]
+            [text::clone_removed(&gone, &why), fault_line.clone()]
         );
-        assert!(!gone.exists());
+        assert!(!gone.join("clone").exists());
+        for file in SMALL {
+            assert!(gone.join(file).is_file(), "{file}");
+        }
         for kept in [&not_pushed, &verify, &no_head, &failed] {
-            assert!(kept.exists(), "{}", kept.display());
+            assert!(kept.join("clone").is_dir(), "{}", kept.display());
         }
 
         // The session of issue 2 pushed its commit: the next sweep removes
-        // its folder.
+        // its clone. The folder of issue 1 has no clone: the forge gets no
+        // compare of it.
         server.push("worktree-issue-2", &later);
+        let asked = server.compares().len();
         let swept = here.daemon.sweep(None).await;
         let why = text::swept_pushed(&later, "worktree-issue-2");
-        assert_eq!(swept[0].line, text::swept(&not_pushed, &why));
-        assert!(!not_pushed.exists() && verify.exists() && no_head.exists());
+        assert_eq!(
+            lines(swept),
+            [text::clone_removed(&not_pushed, &why), fault_line.clone()]
+        );
+        let compared: Vec<String> = server.compares()[asked..]
+            .iter()
+            .map(|(branch, _)| branch.clone())
+            .collect();
+        assert_eq!(compared, ["worktree-issue-2", "worktree-issue-5"]);
+        assert!(!not_pushed.join("clone").exists());
+        for file in SMALL {
+            assert!(not_pushed.join(file).is_file(), "{file}");
+        }
+        assert!(verify.join("clone").is_dir() && no_head.join("clone").is_dir());
+
+        // The rest of the folder of issue 1 goes by its age, as each folder.
+        age_by(&gone, 31);
+        age_by(&gone.join(crate::daemon::EVENTS), 31);
+        let swept = lines(here.daemon.sweep(None).await);
+        let old = text::swept(&gone, &text::swept_old(OLD_DAYS));
+        assert_eq!(swept, [old, fault_line]);
+        assert!(!gone.exists() && not_pushed.is_dir());
         assert_eq!(marks(&here), Vec::<PathBuf>::new());
     }
 
@@ -1915,6 +2076,7 @@ esac
         let ask = |name: &str, force| Ask::Remove {
             name: name.into(),
             force,
+            part: Part::Folder,
         };
         ask_done(&here.dir, ask("issue-1-00000001", false), |l| {
             said.push(l.to_owned())
@@ -1944,6 +2106,67 @@ esac
         assert!(!open.exists());
     }
 
+    /// 01M8J1JYBYNPJRDS6T7FTX5V6C: `--remove NAME --clone-only` removes only
+    /// the clone, after the checks of `--remove`: the transcripts, the
+    /// event log, the other files and the lock of the folder stay. A
+    /// folder with no clone is refused. Then `--remove` takes the rest.
+    #[tokio::test]
+    async fn remove_with_clone_only_keeps_the_transcripts_and_the_event_log() {
+        let merged = Fate::Merged {
+            pull: 7,
+            commit: "abc".into(),
+            refs: false,
+        };
+        let (here, _) = here(&[(1, merged), (4, Fate::Stays)]).await;
+        let done = folder(&here, "issue-1-00000001");
+        let open = folder(&here, "issue-4-00000004");
+        for folder in [&done, &open] {
+            note_head(folder, &"1".repeat(40)).unwrap();
+            transcripts(folder);
+        }
+        std::fs::write(lock_of(&open), "").unwrap();
+        let ask = |name: &str, force, part| Ask::Remove {
+            name: name.into(),
+            force,
+            part,
+        };
+        let said = |ask| async {
+            let mut said = Vec::new();
+            ask_done(&here.dir, ask, |l| said.push(l.to_owned()))
+                .await
+                .map(|()| said)
+        };
+
+        let removed = said(ask("issue-1-00000001", false, Part::Clone)).await;
+        let why = "the pull request #7 merged";
+        assert_eq!(removed.unwrap(), [text::clone_removed(&done, why)]);
+        assert!(!done.join("clone").exists());
+        for file in SMALL {
+            assert!(done.join(file).is_file(), "{file}");
+        }
+        let again = said(ask("issue-1-00000001", true, Part::Clone)).await;
+        let err = format!("{:#}", again.unwrap_err());
+        assert!(err.contains(&text::remove_no_clone(&done)), "{err}");
+
+        let err = said(ask("issue-4-00000004", false, Part::Clone)).await;
+        let err = format!("{:#}", err.unwrap_err());
+        assert!(err.contains("--force"), "{err}");
+        assert!(open.join("clone").is_dir());
+        let removed = said(ask("issue-4-00000004", true, Part::Clone)).await;
+        let forced = text::clone_removed(&open, text::REMOVE_FORCED);
+        assert_eq!(removed.unwrap(), [forced]);
+        assert!(!open.join("clone").exists() && lock_of(&open).exists());
+        for file in SMALL {
+            assert!(open.join(file).is_file(), "{file}");
+        }
+
+        said(ask("issue-4-00000004", true, Part::Folder))
+            .await
+            .unwrap();
+        assert!(!open.exists() && !lock_of(&open).exists());
+        assert_eq!(marks(&here), Vec::<PathBuf>::new());
+    }
+
     /// 01M7GCESN7RY3GW6ZPP9PBM87D (#2205): an item with a live session and
     /// an older ended session. `--remove OLD --force` removes the old
     /// folder, and `--remove LIVE` is refused.
@@ -1962,6 +2185,7 @@ esac
         let ask = |name: &str| Ask::Remove {
             name: name.into(),
             force: true,
+            part: Part::Folder,
         };
         let mut said = Vec::new();
         ask_done(&here.dir, ask("issue-7-00000017"), |l| {

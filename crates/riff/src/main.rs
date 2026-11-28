@@ -1706,13 +1706,14 @@ enum DaemonCommand {
     /// It removes the folder of each session that does not run, when the
     /// pull request of its branch merged or closed, when its issue is
     /// closed and its branch has no pull request, or when the folder had
-    /// no change for 30 days. It removes the folder of a work session also
-    /// while its pull request is open, when the last commit of its clone
-    /// is on its branch on origin. It runs no git in the clone: the work of
-    /// the clone that is not on origin goes with the folder. It also removes
-    /// each old clone of a lead that a start of the lead could not remove.
-    /// It prints each folder that it removed, and each folder that stays
-    /// for a fault, with the reason.
+    /// no change for 30 days. It removes the clone of a work session also
+    /// while its pull request is open, when the last commit of the clone is
+    /// on its branch on origin: the transcripts and the event log of the
+    /// folder stay. It runs no git in the clone: the work of the clone that
+    /// is not on origin goes with the folder. It also removes each old
+    /// clone of a lead that a start of the lead could not remove. It
+    /// prints each folder or clone that it removed, and each folder that
+    /// stays for a fault, with the reason.
     Sweep {
         /// Remove the folder NAME of one ended session, for example
         /// issue-12-1a2b3c4d. riff removes it when the pull request of its
@@ -1724,6 +1725,10 @@ enum DaemonCommand {
         /// merged branch. The work in the clone is lost.
         #[arg(long, requires = "remove")]
         force: bool,
+        /// With --remove, remove only the clone of the folder, with its
+        /// build. The transcripts and the event log of the folder stay.
+        #[arg(long, requires = "remove")]
+        clone_only: bool,
         /// Ask the riff daemon of HOST, through riff-server. riff waits
         /// for its reply. Only you in a terminal and your lead in this
         /// repository can use --host. The daemon of HOST refuses each
@@ -3236,6 +3241,7 @@ async fn daemon_command(command: Option<&DaemonCommand>, server: Option<&str>) -
         DaemonCommand::Sweep {
             remove: Some(name),
             force,
+            clone_only,
             ..
         } => {
             // The work in the clone is lost: a step of the list
@@ -3250,6 +3256,7 @@ async fn daemon_command(command: Option<&DaemonCommand>, server: Option<&str>) -
             let ask = riff::daemon::Ask::Remove {
                 name: name.clone(),
                 force: *force,
+                part: riff::daemon::sweep::Part::of(*clone_only),
             };
             riff::daemon::ask_done(&dir, ask, |line| println!("{line}")).await
         }
@@ -3404,11 +3411,13 @@ fn remote_request(
             host,
             remove: Some(name),
             force,
+            clone_only,
         } => (
             host,
             Request::Remove {
                 name: name.clone(),
                 force: *force,
+                part: riff::daemon::sweep::Part::of(*clone_only),
             },
         ),
         DaemonCommand::Sweep { host, .. } => (host, Request::Sweep),

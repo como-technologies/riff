@@ -11959,8 +11959,9 @@ pub const DISK_NOTE_FOLDERS: usize = 20;
 ///      The compile cache of the container sessions: 40.0GB now, in the volume riff-sccache.\n\
 ///      Empty it with: riff daemon cache --clear\n\
 ///      The folders of 2 sessions that do not run: issue-12-1a2b3c4d, verify-issue-12-5e6f7a8b. \
-///      riff daemon sweep removes each one whose work is over or on origin. riff daemon sweep \
-///      --remove NAME --force removes one, also with work that is not on origin.\n\
+///      riff daemon sweep removes each one whose work is over, and the clone of each one whose \
+///      work is on origin. riff daemon sweep --remove NAME --force removes one, also with work \
+///      that is not on origin, and with --clone-only only its clone.\n\
 ///      Add --host thelio to each command."
 /// );
 /// let many: Vec<String> = (0..25).map(|n| format!("issue-{n}-00000000")).collect();
@@ -11993,8 +11994,9 @@ pub fn disk_low_note(
     } else {
         format!(
             "The folders of {} sessions that do not run: {}{more}. riff daemon sweep removes \
-             each one whose work is over or on origin. riff daemon sweep --remove NAME --force \
-             removes one, also with work that is not on origin.",
+             each one whose work is over, and the clone of each one whose work is on origin. \
+             riff daemon sweep --remove NAME --force removes one, also with work that is not on \
+             origin, and with --clone-only only its clone.",
             folders.len(),
             shown.join(", ")
         )
@@ -16484,6 +16486,80 @@ pub fn remove_not_merged(name: &str, why: &str) -> String {
 /// ```
 pub fn folder_removed(folder: &Path, why: &str) -> String {
     format!("riff removed the folder {}: {why}.", folder.display())
+}
+
+/// The sweep, or `riff daemon sweep --remove NAME --clone-only`, removed
+/// the clone of the folder `folder` for the reason `why`
+/// (01M7GA9BC2DR4C87YSZZGKNY22, 01M8J1JYBYNPJRDS6T7FTX5V6C).
+///
+/// ```
+/// let folder = std::path::Path::new("/s/issue-12-1a2b3c4d");
+/// assert_eq!(
+///     riff::text::clone_removed(folder, "the person gave --force"),
+///     "riff removed the clone of the folder /s/issue-12-1a2b3c4d: the person gave --force. Its \
+///      transcripts and its event log stay."
+/// );
+/// ```
+pub fn clone_removed(folder: &Path, why: &str) -> String {
+    format!(
+        "riff removed the clone of the folder {}: {why}. Its transcripts and its event log stay.",
+        folder.display()
+    )
+}
+
+/// `riff daemon sweep --remove NAME --clone-only` found no clone in the
+/// folder `folder`.
+///
+/// ```
+/// let folder = std::path::Path::new("/s/issue-12-1a2b3c4d");
+/// assert_eq!(
+///     riff::text::remove_no_clone(folder),
+///     "The folder /s/issue-12-1a2b3c4d has no clone. Remove the folder with no --clone-only."
+/// );
+/// ```
+pub fn remove_no_clone(folder: &Path) -> String {
+    format!(
+        "The folder {} has no clone. Remove the folder with no --clone-only.",
+        folder.display()
+    )
+}
+
+/// The daemon removed the build `build` of the clone of the session of
+/// the container `name` at its end (01M8J1JY9DE593K1RCEXKN7JJ5).
+///
+/// ```
+/// let build = std::path::Path::new("/s/issue-12-1a2b3c4d/clone/target");
+/// assert_eq!(
+///     riff::text::daemon_build_removed("riff-issue-12-1a2b3c4d", build),
+///     "riff removed the build /s/issue-12-1a2b3c4d/clone/target of the container \
+///      riff-issue-12-1a2b3c4d: its session ended. The clone stays."
+/// );
+/// ```
+pub fn daemon_build_removed(name: &str, build: &Path) -> String {
+    format!(
+        "riff removed the build {} of the container {name}: its session ended. The clone stays.",
+        build.display()
+    )
+}
+
+/// The daemon cannot remove the build of the clone of the folder `folder`
+/// of the session of the container `name` at its end, for the error
+/// `error` (01M8J1JY9DE593K1RCEXKN7JJ5).
+///
+/// ```
+/// let folder = std::path::Path::new("/s/issue-12-1a2b3c4d");
+/// assert_eq!(
+///     riff::text::daemon_build_stays("riff-issue-12-1a2b3c4d", folder, "busy"),
+///     "riff cannot remove the build of the clone of the container riff-issue-12-1a2b3c4d: busy. \
+///      The sweep will remove the folder /s/issue-12-1a2b3c4d when its work is over."
+/// );
+/// ```
+pub fn daemon_build_stays(name: &str, folder: &Path, error: &str) -> String {
+    format!(
+        "riff cannot remove the build of the clone of the container {name}: {error}. The sweep \
+         will remove the folder {} when its work is over.",
+        folder.display()
+    )
 }
 #[cfg(test)]
 mod tests {

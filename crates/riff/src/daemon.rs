@@ -1028,14 +1028,17 @@ pub enum Ask {
     /// 01M7DZ4E02PX5Y0WMHFCJ9KS14, [`Daemon::sweep`]).
     Sweep,
     /// `riff daemon sweep --remove NAME`: remove the folder `name` of one
-    /// ended session on purpose, when its work is on a merged branch, or
-    /// with `force` (01M5P26VW5GBJDQZGEYW9A77Y0, [`Daemon::remove_one`]).
+    /// ended session on purpose, or only its clone, when its work is on a
+    /// merged branch, or with `force` (01M5P26VW5GBJDQZGEYW9A77Y0,
+    /// 01M8J1JYBYNPJRDS6T7FTX5V6C, [`Daemon::remove_one`]).
     Remove {
         /// The name of the folder, `ITEM-ID8`.
         name: String,
         /// True to remove it with no check of the forge.
         #[serde(default)]
         force: bool,
+        /// What goes: the folder, or only its clone with `--clone-only`.
+        part: sweep::Part,
     },
     /// `riff daemon end NAME`: free the item of the session in the
     /// container `name` and stop it ([`Daemon::end_session`]).
@@ -5213,8 +5216,11 @@ impl<R: Runtime + 'static> Daemon<R> {
                     }
                     say_lines(&out, Ok(swept));
                 }
-                Ok(Ask::Remove { name, force }) => {
-                    let removed = self.remove_one(&name, force).await.map(|line| vec![line]);
+                Ok(Ask::Remove { name, force, part }) => {
+                    let removed = self
+                        .remove_one(&name, force, part)
+                        .await
+                        .map(|line| vec![line]);
                     if let Ok(lines) = &removed {
                         lines.iter().for_each(|line| println!("{line}"));
                     }
@@ -6140,6 +6146,9 @@ impl<R: Runtime + 'static> Daemon<R> {
             tokio::spawn(async move { world.leave(&record).await });
         } else if !record.terminal {
             self.count_tokens(&record);
+            // The build of the clone goes before the end is told: the steps
+            // after the end read no build (01M8J1JY9DE593K1RCEXKN7JJ5).
+            remove_build(&owned.name, &record.folder).await;
         }
         let followers = self.close(&owned, ended);
         for out in followers {
@@ -6928,6 +6937,26 @@ impl<R: Runtime + 'static> Daemon<R> {
                 }
                 Err(e) => eprintln!("riff daemon: {name}: {e:#}"),
             }
+        }
+    }
+}
+
+/// Removes the build of the clone of the ended session of the container
+/// `name`, in the folder `folder` ([`sweep::remove_build`],
+/// 01M8J1JY9DE593K1RCEXKN7JJ5), on a thread for blocking work. A fault
+/// stops no step: the log of the daemon says why.
+async fn remove_build(name: &str, folder: &Path) {
+    let at = folder.to_owned();
+    let removed = tokio::task::spawn_blocking(move || sweep::remove_build(&at))
+        .await
+        .map_err(|e| anyhow!("{e}"))
+        .and_then(|removed| removed);
+    match removed {
+        Ok(Some(build)) => println!("{}", text::daemon_build_removed(name, &build)),
+        Ok(None) => {}
+        Err(e) => {
+            let line = text::daemon_build_stays(name, folder, &format!("{e:#}"));
+            eprintln!("riff daemon: {line}");
         }
     }
 }
@@ -8342,6 +8371,41 @@ mod tests {
             let (_, end) = to_the_end(&mut client).await;
             assert!(matches!(end, Some(Say::Ended(_))), "{end:?}");
             assert_eq!(sweep::head_of(&folder).as_deref(), kept);
+        }
+    }
+
+    /// 01M8J1JY9DE593K1RCEXKN7JJ5: at the end of a work session and of a
+    /// verify, the daemon removes the build `clone/target` of the folder
+    /// of the session before it tells the end. The clone, the transcripts
+    /// and the event log stay.
+    #[tokio::test]
+    async fn the_end_of_a_session_removes_the_build_of_its_clone() {
+        let here = Here::new(Fake::default().with_image(IMAGE)).await;
+        let sessions = [
+            ("riff-issue-1-1a2b3c4d", "issue-1"),
+            ("riff-verify-issue-1-5e6f7a8b", "verify-issue-1"),
+        ];
+        for (name, item) in sessions {
+            let start = here.start(name, item);
+            let folder = start.folder.clone();
+            let build = folder.join("clone/target/debug");
+            std::fs::create_dir_all(&build).unwrap();
+            std::fs::write(build.join("riff"), "a build").unwrap();
+            std::fs::write(folder.join("clone/main.rs"), "fn main() {}\n").unwrap();
+            std::fs::create_dir_all(folder.join("claude")).unwrap();
+            std::fs::write(folder.join("claude/t.jsonl"), "{}\n").unwrap();
+            let (mut client, name) = here.started(start).await;
+            let socket = session_dir(&here.dir, &name);
+            let (mut relay, _) = Relay::connect(&socket, 0, false).await;
+            assert!(matches!(relay.next().await, Say::Input { .. }));
+            relay.event(1, r#"{"type":"result"}"#).await;
+            relay.exit(2, 0).await;
+            let (_, end) = to_the_end(&mut client).await;
+            assert!(matches!(end, Some(Say::Ended(_))), "{end:?}");
+            assert!(!folder.join("clone/target").exists(), "{name}");
+            for kept in ["clone/main.rs", "claude/t.jsonl", EVENTS] {
+                assert!(folder.join(kept).is_file(), "{name}: {kept}");
+            }
         }
     }
 
@@ -10406,6 +10470,8 @@ mod tests {
         /// ([`World::branch_holds`]). The compare of a commit of `fault` fails.
         held: Mutex<BTreeSet<(String, String)>>,
         fault: Option<String>,
+        /// Each compare that the forge got: the branch and the commit.
+        compares: Mutex<Vec<(String, String)>>,
         gh: Option<crate::pr::Gh>,
         gate: Option<Arc<tokio::sync::Semaphore>>,
         watches: Mutex<Vec<mpsc::UnboundedSender<Wake>>>,
@@ -10548,6 +10614,15 @@ mod tests {
                 fault: Some(head.to_owned()),
                 ..self
             }
+        }
+
+        /// Each compare that the forge got, in order: the branch and the
+        /// commit.
+        pub(super) fn compares(&self) -> Vec<(String, String)> {
+            self.compares
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
         }
 
         /// The names of the branches `riff-kept/*` that are left.
@@ -10811,6 +10886,10 @@ mod tests {
             head: &'a str,
         ) -> crate::wave::BoxFuture<'a, Result<bool>> {
             Box::pin(async move {
+                self.compares
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((branch.to_owned(), head.to_owned()));
                 if self.fault.as_deref() == Some(head) {
                     bail!("gh api compare: HTTP 502");
                 }

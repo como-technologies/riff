@@ -2258,7 +2258,7 @@ pub trait World: Send + Sync {
     /// True when the branch `branch` of `repo` on the forge holds the
     /// commit `head` ([`crate::daemon::sweep::holds_on`],
     /// 01M7GA9BC2DR4C87YSZZGKNY22). The default holds no commit: the
-    /// folder stays.
+    /// clone stays.
     fn branch_holds<'a>(
         &'a self,
         _repo: &'a str,

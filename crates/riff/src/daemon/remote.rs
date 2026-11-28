@@ -164,6 +164,7 @@ use riff_core::wire::{Kind, SessionInfo, Status};
 use serde::{Deserialize, Serialize};
 
 use super::facts::{News, Said, Sends, Short};
+use super::sweep::Part;
 use super::{Ask, Say};
 use crate::room::Change;
 use crate::text;
@@ -450,6 +451,8 @@ pub fn remove_clone(dir: &Path, data: &Path, wave: &Wave) -> Vec<String> {
 ///     "daemon sweep",
 ///     "daemon sweep --remove issue-12-1a2b3c4d",
 ///     "daemon sweep --remove issue-12-1a2b3c4d --force",
+///     "daemon sweep --remove issue-12-1a2b3c4d --clone-only",
+///     "daemon sweep --remove issue-12-1a2b3c4d --force --clone-only",
 ///     "daemon end riff-issue-12-1a2b3c4d",
 ///     "daemon restart",
 ///     "join o/r",
@@ -474,6 +477,14 @@ pub fn remove_clone(dir: &Path, data: &Path, wave: &Wave) -> Vec<String> {
 /// assert!("daemon events n --after 7 --notes x".parse::<Request>().is_err());
 /// assert!("daemon cache 20G".parse::<Request>().is_err());
 /// assert!("daemon cache 20G --clear".parse::<Request>().is_err());
+/// // The flags of `--remove` in each order, each one time at most.
+/// let remove = "daemon sweep --remove issue-12-1a2b3c4d --clone-only --force".parse::<Request>();
+/// let remove = remove.unwrap().to_string();
+/// assert_eq!(remove, "daemon sweep --remove issue-12-1a2b3c4d --force --clone-only");
+/// for bad in ["--force --force", "--clone-only --clone-only", "--all"] {
+///     let body = format!("daemon sweep --remove issue-12-1a2b3c4d {bad}");
+///     assert!(body.parse::<Request>().is_err(), "{body}");
+/// }
 /// // `riff daemon log`: each text of `--grep` on a line of its own.
 /// for body in [
 ///     "daemon log",
@@ -562,12 +573,15 @@ pub enum Request {
     Log(super::log::Query),
     /// `riff daemon sweep`.
     Sweep,
-    /// `riff daemon sweep --remove NAME`, with `--force` when `force`.
+    /// `riff daemon sweep --remove NAME`, with `--force` when `force`, and
+    /// with `--clone-only` for [`Part::Clone`].
     Remove {
         /// The name of the folder.
         name: String,
         /// True for `--force`.
         force: bool,
+        /// What goes.
+        part: Part,
     },
     /// `riff daemon end NAME`.
     End(String),
@@ -646,14 +660,7 @@ impl FromStr for Request {
                 notes: notes.parse().map_err(|_| ())?,
             }),
             ["daemon", "sweep"] => Ok(Request::Sweep),
-            ["daemon", "sweep", "--remove", name] => Ok(Request::Remove {
-                name: name.to_owned(),
-                force: false,
-            }),
-            ["daemon", "sweep", "--remove", name, "--force"] => Ok(Request::Remove {
-                name: name.to_owned(),
-                force: true,
-            }),
+            ["daemon", "sweep", "--remove", name, ref flags @ ..] => remove_of(name, flags),
             ["daemon", "end", name] => Ok(Request::End(name.to_owned())),
             ["daemon", "restart"] => Ok(Request::Restart),
             ["join", repo] if is_repo(repo) => Ok(Request::Join {
@@ -722,6 +729,25 @@ fn limit_of(flags: &[&str]) -> Result<Change, ()> {
     Ok(change)
 }
 
+/// The [`Request::Remove`] of the folder `name` with the flags of `riff
+/// daemon sweep --remove NAME`: `--force` and `--clone-only`, each one
+/// time at most, in each order.
+fn remove_of(name: &str, flags: &[&str]) -> Result<Request, ()> {
+    let (mut force, mut part) = (false, Part::Folder);
+    for flag in flags {
+        match *flag {
+            "--force" if !force => force = true,
+            "--clone-only" if part == Part::Folder => part = Part::Clone,
+            _ => return Err(()),
+        }
+    }
+    Ok(Request::Remove {
+        name: name.to_owned(),
+        force,
+        part,
+    })
+}
+
 impl fmt::Display for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -780,9 +806,15 @@ impl fmt::Display for Request {
             }
             Request::Log(query) => write!(f, "daemon log{query}"),
             Request::Sweep => write!(f, "daemon sweep"),
-            Request::Remove { name, force: false } => write!(f, "daemon sweep --remove {name}"),
-            Request::Remove { name, force: true } => {
-                write!(f, "daemon sweep --remove {name} --force")
+            Request::Remove { name, force, part } => {
+                write!(f, "daemon sweep --remove {name}")?;
+                if *force {
+                    write!(f, " --force")?;
+                }
+                match part {
+                    Part::Folder => Ok(()),
+                    Part::Clone => write!(f, " --clone-only"),
+                }
             }
             Request::End(name) => write!(f, "daemon end {name}"),
             Request::Restart => write!(f, "daemon restart"),
@@ -1293,12 +1325,13 @@ pub async fn answer(
             .map(|page| page.to_string()),
         Request::Log(query) => log_text(dir, query).await,
         Request::Sweep => lines_of(dir, Ask::Sweep).await,
-        Request::Remove { name, force } => {
+        Request::Remove { name, force, part } => {
             lines_of(
                 dir,
                 Ask::Remove {
                     name: name.clone(),
                     force: *force,
+                    part: *part,
                 },
             )
             .await

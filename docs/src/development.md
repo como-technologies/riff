@@ -2370,11 +2370,15 @@ riff
 
 ### Remove the folders of old sessions
 
-The folder of a session holds its clone with its `target`: often some
-GB. The daemon removes the folder of each session that does not run
-when the work of its branch is over, or when its work is on `origin`.
-It does this at its start, then each 10 minutes, also when no wave
-runs. You do not have to do a step.
+The folder of a session holds its clone, often some GB, the
+transcripts of `claude` in `claude/`, the event log `events.jsonl` and
+some small files. At the end of the session, the daemon removes the
+build of the clone: see
+[The build of a session that ended](#the-build-of-a-session-that-ended).
+The daemon removes the folder of each session that does not run when
+the work of its branch is over. It removes the clone of a work session
+when its work is on `origin`. It does this at its start, then each 10
+minutes, also when no wave runs. You do not have to do a step.
 
 The daemon runs no git in the clone of a session: a session can write
 the git config of its clone, and a git config can name a program that
@@ -2399,7 +2403,7 @@ flowchart TD
     R -- "none" --> W["the folder stays, and riff says why"]
     R -- "OWNER/REPO" --> P{"the branch worktree-ITEM"}
     P -- "an open pull request" --> H{"a work session, and the branch<br/>holds the commit of its file head?"}
-    H -- "yes" --> D
+    H -- "yes" --> C["the daemon removes the clone:<br/>claude/ and events.jsonl stay"]
     H -- "no" --> K["the folder stays"]
     P -- "a merged or a closed pull request" --> D
     P -- "no pull request" --> I{"the issue"}
@@ -2422,32 +2426,53 @@ To remove the folders now, for example when the disk is full:
 riff daemon sweep
 ```
 
-It prints each folder that the daemon removed, with the reason:
+It prints each folder and each clone that the daemon removed, with the
+reason:
 
 ```text
 riff removed the folder /home/mike/.local/share/riff/sessions/issue-735-7788e301: the pull request #738 closed with no merge.
 ```
 
-### The folder of a session that pushed its work
+### The clone of a session that pushed its work
 
 Each round of fixes and each rebase of a pull request is a new session
-with a folder of its own. The daemon removes such a folder soon after
-the end of its session: when the branch `worktree-issue-N` on `origin`
-is at the last commit of the clone, or after it. It does not wait for
-the merge. The folder of a verify pushes no work, so it stays until the
-pull request merges or closes. To run the sweep now:
+with a folder of its own. The daemon removes the clone of such a folder
+soon after the end of its session: when the branch `worktree-issue-N`
+on `origin` is at the last commit of the clone, or after it. It does
+not wait for the merge. The transcripts in `claude/`, the event log
+`events.jsonl` and the small files of the folder stay. They go with the
+folder when the pull request merges or closes, or after 30 days with
+no change. The folder of a verify pushes no work, so its clone stays
+until the pull request merges or closes. To run the sweep now:
 
 ```sh
 riff daemon sweep
 ```
 
 ```text
-riff removed the folder /home/mike/.local/share/riff/sessions/issue-735-7788e301: its last commit 1a2b3c4 is on the branch worktree-issue-735 of origin.
+riff removed the clone of the folder /home/mike/.local/share/riff/sessions/issue-735-7788e301: its last commit 1a2b3c4 is on the branch worktree-issue-735 of origin. Its transcripts and its event log stay.
+```
+
+### The build of a session that ended
+
+The build folder of a clone, `clone/target`, often has 9 to 18 GB. At
+the end of each work session and each verify, the daemon removes it,
+before the steps after the end. The clone, the transcripts and the
+event log stay. A later session of the item builds again in its own
+clone. The lead keeps its build. To see each build that the daemon
+removed:
+
+```sh
+riff daemon log --grep "riff removed the build"
+```
+
+```text
+2026-11-15T19:12:40Z riff removed the build /home/mike/.local/share/riff/sessions/issue-735-7788e301/clone/target of the container riff-issue-735-7788e301: its session ended. The clone stays.
 ```
 
 ### Where the work of a removed folder goes
 
-The work of the clone that is not on `origin` goes with the folder: a
+The work of the clone that is not on `origin` goes with the clone: a
 commit that the session did not push, or a file that it did not
 commit. riff pushes nothing from the clone of a session. Each session
 pushes its own work, as WIP commits when it must stop.
@@ -2516,6 +2541,33 @@ riff daemon status
 ```
 
 For a folder on another host, add `--host thelio`.
+
+### Remove only the clone of a folder
+
+The clone of a folder holds most of its size. To remove only the
+clone, with its build, and keep the transcripts in `claude/` and the
+event log `events.jsonl`, add `--clone-only`:
+
+```sh
+riff daemon sweep --remove issue-1136-5fcf04cb --clone-only
+```
+
+The checks are the same as in
+[Remove one folder on purpose](#remove-one-folder-on-purpose): with no
+`--force`, the pull request of its work must have merged. The work of
+the clone that is not on `origin` goes with the clone. To lose that
+work on purpose, for example when you know that the session pushed it:
+
+```sh
+riff daemon sweep --remove issue-1136-5fcf04cb --force --clone-only
+```
+
+```text
+riff removed the clone of the folder /home/mike/.local/share/riff/sessions/issue-1136-5fcf04cb: the person gave --force. Its transcripts and its event log stay.
+```
+
+The rest of the folder goes as before: when the pull request merges or
+closes, or after 30 days with no change.
 
 ### What the container gets
 
@@ -4783,13 +4835,15 @@ riff daemon cache --clear
 riff daemon sweep
 ```
 
-The sweep removes each folder whose work is over or on `origin`: see
-[The folder of a session that pushed its work](#the-folder-of-a-session-that-pushed-its-work).
+The sweep removes each folder whose work is over, and the clone of each
+folder whose work is on `origin`: see
+[The clone of a session that pushed its work](#the-clone-of-a-session-that-pushed-its-work).
 See also [Show or empty the compile cache of the container
-sessions](#show-or-empty-the-compile-cache-of-the-container-sessions)
-and [Remove one folder on purpose](#remove-one-folder-on-purpose). For
-another host, add `--host HOST` to each command. When the free disk is
-at or above the floor again, the starts go on.
+sessions](#show-or-empty-the-compile-cache-of-the-container-sessions),
+[Remove one folder on purpose](#remove-one-folder-on-purpose) and
+[Remove only the clone of a folder](#remove-only-the-clone-of-a-folder).
+For another host, add `--host HOST` to each command. When the free disk
+is at or above the floor again, the starts go on.
 
 ```mermaid
 flowchart LR

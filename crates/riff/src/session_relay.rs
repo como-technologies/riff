@@ -81,7 +81,7 @@
 //! change of a tracked file ([`clean_head`], 01M7GA96FQS4PR0X6RNPMCT2V5).
 //! git runs in the container, in the folder of the relay: the clone. The
 //! daemon writes the head in the folder of the session, and the sweep
-//! removes the folder when `origin` holds that commit
+//! removes the clone when `origin` holds that commit
 //! ([`crate::daemon::sweep`], 01M7GA9BC2DR4C87YSZZGKNY22).
 //!
 //! # A takeover
