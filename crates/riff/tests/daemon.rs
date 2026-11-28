@@ -815,6 +815,7 @@ async fn riff_daemon_limit_shows_and_sets_the_limit_of_the_host() {
     assert_eq!(
         text(&out.stdout),
         "The limit of this host: 3 live sessions, and 8 GB of free memory or more for a start.\n\
+         A start also needs 20 GB of free disk or more.\n\
          Each new container: 8 CPUs and 8 GB of memory.\n\
          Effort of the lead xhigh, of a work item xhigh, of a verify xhigh.\n"
     );
@@ -831,12 +832,17 @@ async fn riff_daemon_limit_shows_and_sets_the_limit_of_the_host() {
     assert_eq!(
         text(&out.stdout),
         format!(
-            "{set}\nEach new container: 8 CPUs and 8 GB of memory.\n\
+            "{set}\nA start also needs 20 GB of free disk or more.\n\
+             Each new container: 8 CPUs and 8 GB of memory.\n\
              Effort of the lead xhigh, of a work item xhigh, of a verify xhigh.\n"
         )
     );
     let out = here.run(false, &["daemon", "limit", "--floor", "6"]).await;
     assert!(text(&out.stdout).contains("5 live sessions, and 6 GB"));
+    // The floor of free disk (01M7G43090V1F263GYK3GQEXCZ).
+    let out = here.run(false, &["daemon", "limit", "--disk", "40"]).await;
+    let disk = "A start also needs 40 GB of free disk or more.";
+    assert!(text(&out.stdout).contains(disk), "{}", text(&out.stdout));
     let out = here
         .run(false, &["daemon", "limit", "--cpus", "6", "--memory", "12"])
         .await;
@@ -898,6 +904,11 @@ async fn riff_daemon_limit_shows_and_sets_the_limit_of_the_host() {
     let status = text(&out.stdout);
     assert!(status.contains("5 live sessions, and 6 GB"), "{status}");
     assert!(status.contains(caps), "{status}");
+    // The free disk: the fake disk of each test (01M7G430CFEK4B0FDG1552G8VE).
+    assert!(status.contains(disk), "{status}");
+    let free = "Disk: 400 GB free of 500 GB, at ";
+    assert!(status.contains(free), "{status}");
+    assert!(status.contains(". The floor is 40 GB.\n"), "{status}");
     term(daemon.id());
     tokio::task::spawn_blocking(move || daemon.wait().unwrap())
         .await
@@ -987,7 +998,7 @@ async fn riff_daemon_mcp_shows_and_changes_the_mcp_servers_of_the_sessions() {
 /// | 1 | the pull request #41 merged |
 /// | 2 | the pull request #42 closed with no merge |
 /// | 3 | no pull request, and the issue is closed |
-/// | 4 | the pull request #44 is open, after the closed #43 |
+/// | 4 | the pull request #44 is open, after the closed #43, and its branch holds each commit |
 /// | 5 | no pull request, and the issue is open |
 /// | 6 | the pull request #46 closed with no merge |
 fn fake_sweep_gh(bin: &Path) {
@@ -1003,6 +1014,7 @@ case "$*" in
   'issue view 3 --json state') echo '{"state":"CLOSED"}' ;;
   "pr list --head worktree-issue-4 $fields")
     echo '[{"number":44,"state":"OPEN","body":""},{"number":43,"state":"CLOSED","body":""}]' ;;
+  "api repos/o/r/compare/"*"...worktree-issue-4?per_page=1 --jq .status") echo identical ;;
   "pr list --head worktree-issue-5 $fields") echo '[]' ;;
   'issue view 5 --json state') echo '{"state":"OPEN"}' ;;
   "pr list --head worktree-issue-6 $fields") echo '[{"number":46,"state":"CLOSED","body":""}]' ;;
@@ -1201,6 +1213,66 @@ async fn riff_daemon_sweep_removes_a_folder_with_the_work_of_its_clone_and_runs_
         !log.contains("push") && !log.contains("riff-kept/issue-6"),
         "{log}"
     );
+    assert_eq!(marks(&sessions), Vec::<PathBuf>::new());
+    stop(daemon).await;
+}
+
+/// 01M7GA9BC2DR4C87YSZZGKNY22, 01M8J1JYBYNPJRDS6T7FTX5V6C: `riff daemon
+/// sweep --remove NAME --clone-only` removes only the clone of one
+/// folder, and `riff daemon sweep` removes the clone of an ended work
+/// session whose last commit is on its branch on `origin`, while its pull
+/// request is open. The transcripts and the event log stay. The rest of
+/// the folder of a merged pull request goes at the next sweep.
+#[tokio::test]
+async fn riff_daemon_sweep_removes_only_the_clone_of_a_folder_whose_work_is_on_origin() {
+    let here = Here::new();
+    fake_sweep_gh(here.bin.path());
+    let sessions = here.env.riff_home().join("sessions");
+    let merged = session_folder(&sessions, "issue-1-00000001");
+    let pushed = session_folder(&sessions, "issue-4-00000004");
+    riff::daemon::sweep::note_head(&pushed, &"4".repeat(40)).unwrap();
+    for folder in [&merged, &pushed] {
+        std::fs::create_dir_all(folder.join("claude")).unwrap();
+        std::fs::write(folder.join("claude/t.jsonl"), "{}\n").unwrap();
+        std::fs::write(folder.join("events.jsonl"), "{}\n").unwrap();
+    }
+    let daemon = here
+        .daemon_with("daemon.out", &[(riff::daemon::sweep::EVERY_VAR, "0")])
+        .await;
+
+    let out = here.run(false, &["daemon", "sweep", "--clone-only"]).await;
+    assert!(!out.status.success(), "--clone-only needs --remove");
+    let remove = ["daemon", "sweep", "--remove", "issue-1-00000001"];
+    let out = here
+        .run(false, &[&remove[..], &["--clone-only"]].concat())
+        .await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "riff removed the clone of the folder {}: the pull request #41 merged. Its \
+             transcripts and its event log stay.\n",
+            merged.display()
+        )
+    );
+    assert!(!merged.join("clone").exists());
+
+    let out = here.run(false, &["daemon", "sweep"]).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "riff removed the folder {}: the pull request #41 merged.\n\
+             riff removed the clone of the folder {}: its last commit 4444444 is on the branch \
+             worktree-issue-4 of origin. Its transcripts and its event log stay.\n",
+            merged.display(),
+            pushed.display()
+        )
+    );
+    assert!(!merged.exists() && !pushed.join("clone").exists());
+    for file in ["claude/t.jsonl", "events.jsonl", "repo", "head"] {
+        assert!(pushed.join(file).is_file(), "{file}");
+    }
     assert_eq!(marks(&sessions), Vec::<PathBuf>::new());
     stop(daemon).await;
 }

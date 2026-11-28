@@ -37,7 +37,10 @@
 //!   as it is, and follows no link in it
 //!   ([`crate::daemon::remote::linked_clones`]). The host reads no file
 //!   in a volume: it only measures and clears the cache of sccache, with
-//!   no follow of a link ([`crate::compile_cache`]).
+//!   no follow of a link ([`crate::compile_cache`]). The sweep and the
+//!   end of a session look at the clone and at its `target` with no
+//!   follow of a link, and remove them ([`crate::daemon::sweep::remove`],
+//!   [`crate::daemon::sweep::remove_build`]).
 //! - A test of this module reads the code of riff. It finds each
 //!   production line that names the clone, the Claude folder or the
 //!   folder of the socket of a session or a lead. It finds each function
@@ -663,6 +666,10 @@ mod scan {
             "wave.rs",
             "text::wave_no_pull(item, &branch, &record.folder.join(\"clone\")),",
         ),
+        // The clone of a folder of a session, which the sweep and the end
+        // of a session look at with no follow, and remove
+        // ([`crate::daemon::sweep`]).
+        ("daemon/sweep.rs", "folder.join(\"clone\")"),
     ];
 
     /// The steps of the host that read or write a file in such a folder,
@@ -680,13 +687,14 @@ mod scan {
     /// function of riff that calls it. A function with one of them gets
     /// the path from a line of [`NAMED`] or from its caller, so it follows
     /// no link, as a function with a line of [`NAMED`].
-    const GUARDED: [&str; 6] = [
+    const GUARDED: [&str; 7] = [
         "host_file::",
         "claude_folder(",
         "transcripts_with_times(",
         "Replies::read(",
         "linked_main(",
         "bind_in(",
+        "session_clone(",
     ];
 
     /// The calls that read or write a file, or look at it, with each link
@@ -749,6 +757,9 @@ mod scan {
         ("daemon.rs", "let record = std::fs::read_to_string(&path)"),
         // The folder of the sessions and the folder of the leads.
         ("daemon/remote.rs", "std::fs::read_dir(root)"),
+        // The folder of one session: riff made it, and the container does
+        // not see it ([`crate::daemon::sweep`]).
+        ("daemon/sweep.rs", "if !folder.is_dir() {"),
         // The main clone in the records of the daemon.
         ("daemon/remote.rs", "let real = main.canonicalize().ok();"),
     ];
