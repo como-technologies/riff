@@ -2343,6 +2343,50 @@ esac
         assert!(folder.exists());
         assert_eq!(marks(&here), Vec::<PathBuf>::new());
     }
+
+    /// 01M8J1JY9DE593K1RCEXKN7JJ5, 01M7FE5FYFAR92PM3EJJ211VM2: the build
+    /// of a read-only clone is a link to a folder out of the clone. The
+    /// removal of the build follows no link: that folder keeps its files.
+    /// With podman, the link goes; with no podman, the error names the
+    /// build.
+    #[test]
+    fn the_removal_of_the_build_follows_no_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("issue-1-1a2b3c4d");
+        let clone = session_clone(&folder);
+        let build = clone.join("target");
+        std::fs::create_dir_all(&clone).unwrap();
+        let other = root.path().join("other");
+        std::fs::create_dir_all(other.join("d")).unwrap();
+        std::fs::write(other.join("f"), "a file of the person").unwrap();
+        std::fs::write(other.join("d/g"), "a file of the person").unwrap();
+        std::os::unix::fs::symlink(&other, &build).unwrap();
+        std::fs::set_permissions(&clone, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let removed = remove_build(&folder);
+        std::fs::set_permissions(&clone, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        for kept in ["f", "d/g"] {
+            assert_eq!(
+                std::fs::read_to_string(other.join(kept)).unwrap(),
+                "a file of the person",
+                "{kept}: {removed:?}"
+            );
+        }
+        match removed {
+            Ok(gone) => {
+                assert_eq!(gone, Some(build.clone()));
+                assert!(build.symlink_metadata().is_err());
+            }
+            Err(e) => {
+                let e = format!("{e:#}");
+                assert!(e.contains(&build.display().to_string()), "{e}");
+                assert!(build.symlink_metadata().unwrap().is_symlink());
+            }
+        }
+    }
+
     /// The doc test of `hold` checks the lock after the drop. A fork of
     /// another doc test of the same process can hold the lock then. So
     /// the doc test runs in a process of its own.

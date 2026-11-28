@@ -88,3 +88,37 @@ fn riff_removes_a_folder_with_a_read_only_folder_and_a_folder_of_the_container()
     riff::compile_cache::remove(&old).unwrap();
     assert!(!old.exists());
 }
+
+/// 01M7FE5FYFAR92PM3EJJ211VM2: a read-only clone holds a link to a folder
+/// of the person. The person cannot remove the link, and riff removes it
+/// with `podman unshare`. The folder that it names keeps its files.
+#[test]
+fn riff_removes_a_link_in_a_read_only_folder_and_not_the_folder_that_it_names() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if podman(&["info", "--format", "{{.Host.Security.Rootless}}"]).as_deref() != Some("true\n") {
+        eprintln!("skip: no rootless podman");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let clone = root.path().join("clone");
+    let link = clone.join("target");
+    let person = root.path().join("person");
+    std::fs::create_dir_all(person.join("d")).unwrap();
+    std::fs::write(person.join("d/f"), "a file of the person").unwrap();
+    std::fs::create_dir(&clone).unwrap();
+    std::os::unix::fs::symlink(&person, &link).unwrap();
+    std::fs::set_permissions(&clone, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let here = std::fs::remove_dir_all(&link);
+
+    let removed = riff::compile_cache::remove(&link);
+    std::fs::set_permissions(&clone, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(here.is_err());
+    removed.unwrap();
+    assert!(link.symlink_metadata().is_err());
+    assert_eq!(
+        std::fs::read_to_string(person.join("d/f")).unwrap(),
+        "a file of the person"
+    );
+}

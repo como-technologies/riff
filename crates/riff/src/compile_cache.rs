@@ -291,12 +291,16 @@ fn clear_here(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Removes the folder `dir` with each file in it. It removes as the
-/// person first. When the person may not delete a file, for example in
-/// a read-only folder or a file of a user of the container, it empties
-/// `dir` with [`clear`], then removes it. A folder that is not there is
-/// no matter. The sweep of the session folders and the start of a lead
-/// remove with it ([`crate::lead::remove_old_clones`]).
+/// Removes the folder `dir` with each file in it, and follows no link: a
+/// link at `dir` or in it goes, and not the place that it names
+/// (01M7FE5FYFAR92PM3EJJ211VM2). It removes as the person first. When
+/// the person may not delete a file, for example in a read-only folder
+/// or a file of a user of the container, it removes `dir` with `podman
+/// unshare rm -rf`, as the root of the user namespace. When that fails
+/// too, the error says both causes. A folder that is not there is no
+/// matter. The sweep of the session folders, the end of a session and
+/// the start of a lead remove with it ([`crate::daemon::sweep::remove`],
+/// [`crate::lead::remove_old_clones`]).
 ///
 /// ```
 /// let dir = tempfile::tempdir()?;
@@ -306,17 +310,39 @@ fn clear_here(dir: &Path) -> Result<()> {
 /// riff::compile_cache::remove(&gone)?;
 /// assert!(!gone.exists());
 /// riff::compile_cache::remove(&gone)?;
+///
+/// // A link goes, and the folder that it names keeps its files.
+/// let other = dir.path().join("other");
+/// std::fs::create_dir(&other)?;
+/// std::fs::write(other.join("f"), b"o")?;
+/// std::os::unix::fs::symlink(&other, &gone)?;
+/// riff::compile_cache::remove(&gone)?;
+/// assert!(gone.symlink_metadata().is_err() && other.join("f").is_file());
 /// # Ok::<(), anyhow::Error>(())
 /// ```
 pub fn remove(dir: &Path) -> Result<()> {
-    if dir.symlink_metadata().is_err() {
+    // `remove_dir_all` removes a link itself, and opens each folder in
+    // `dir` with no follow of a link. A build can write a new file
+    // meanwhile: a second try.
+    let here = || match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    };
+    let Err(e) = here().or_else(|_| here()) else {
         return Ok(());
-    }
-    if std::fs::remove_dir_all(dir).is_err() {
-        clear(dir)?;
-        std::fs::remove_dir(dir).with_context(|| format!("cannot remove {}", dir.display()))?;
-    }
-    Ok(())
+    };
+    // `rm` removes a link that it gets, and follows no link in a folder.
+    let rm = [
+        OsStr::new("rm"),
+        OsStr::new("-rf"),
+        OsStr::new("--"),
+        dir.as_os_str(),
+    ];
+    unshare(&rm)
+        .or_else(|_| unshare(&rm))
+        .map(drop)
+        .map_err(|second| anyhow::anyhow!("{e}; {second:#}"))
+        .with_context(|| format!("cannot remove {}", dir.display()))
 }
 
 /// The cache of the host now, as `riff daemon cache` and `riff daemon

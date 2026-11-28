@@ -2483,7 +2483,7 @@ one note to the lead with each branch that it deleted.
 
 ### Get back the work of a clone
 
-While the folder is there, fetch its work into a clone of your own. Do
+While the clone is there, fetch its work into a clone of your own. Do
 not run git in the clone of the session on your machine: its git
 config can name a program. A fetch from it runs no program of its
 config only with a git that has the fixes of May 2024: 2.45.1 or later,

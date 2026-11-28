@@ -116,8 +116,8 @@ esac
 }
 
 /// A fake `podman`. `image exists` fails when `bin/no-image` is there.
-/// `unshare` makes each folder of its `find` writable, as the root of the
-/// user namespace may write it, and runs it; it fails when
+/// `unshare` makes each folder of its `find` or its `rm` writable, as the
+/// root of the user namespace may write it, and runs it; it fails when
 /// `bin/no-unshare` is there.
 /// `pull` logs, and fails when `bin/no-pull` is there. `run` with
 /// `--network=none` prints the version of `claude` and `gh` in the image,
@@ -215,12 +215,15 @@ case "$1" in
     [ -d "$dir/volume" ] || exit 125
     echo "$dir/volume"; exit 0 ;;
   # The root of the user namespace may write each folder: the fake makes
-  # each folder under the folder of a find writable, then runs it. It
-  # fails while the file `no-unshare` is there.
+  # each folder under the folder of a find or an rm writable, then runs
+  # it. It fails while the file `no-unshare` is there.
   unshare) echo "podman $*" >> "$dir/podman.log"
     if [ -f "$dir/no-unshare" ]; then echo 'Error: cannot unshare' >&2; exit 125; fi
     shift
-    [ "$1" = find ] && chmod -R u+w "$2"
+    case "$1" in
+      find) chmod -R u+w "$2" ;;
+      rm) chmod -R u+w "$4" ;;
+    esac
     exec "$@" ;;
   # The daemon reads the version of claude and gh in the image
   # (01M5SNTPHHXP54YBTV09JNRY3F): new enough, and no container starts.
@@ -3526,7 +3529,7 @@ async fn a_new_lead_starts_when_riff_cannot_remove_its_old_clone() {
     lead = next_lead(&machine, &hold, &lead).await;
     assert!(clone.join("README.md").exists() && !clone.join("ro").exists());
     assert_eq!(riff::lead::old_clones(&folder), Vec::<PathBuf>::new());
-    assert!(machine.read("podman.log").contains("podman unshare find"));
+    assert!(machine.read("podman.log").contains("podman unshare rm -rf"));
 
     // podman unshare fails: the old clones stay, and the lead starts.
     std::fs::write(machine.bin.path().join("no-unshare"), "").unwrap();

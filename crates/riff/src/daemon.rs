@@ -2553,7 +2553,7 @@ impl Owned {
                         break;
                     }
                     // The sweep reads the head before the removal of the
-                    // folder (01M7GA96FQS4PR0X6RNPMCT2V5).
+                    // clone (01M7GA96FQS4PR0X6RNPMCT2V5).
                     if let Some(head) = head {
                         let folder = self.lock().record.folder.clone();
                         if let Err(e) = sweep::note_head(&folder, &head) {
