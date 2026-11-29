@@ -517,10 +517,7 @@ async fn the_header_says_the_state_of_an_open_release_at_each_step() {
         (
             Some(ReleaseStep::Passed),
             RiffState::Paused,
-            &[
-                " v3.3.0: the deploy passed; it waits for the check of the lead of",
-                " como-technologies/riff",
-            ],
+            &[" v3.3.0: the deploy passed; it waits for the checks after the deploy"],
         ),
         (
             Some(ReleaseStep::CheckFailed),

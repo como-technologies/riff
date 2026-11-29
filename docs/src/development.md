@@ -8511,12 +8511,12 @@ flowchart TD
     I -- PASS --> R1[The riff daemon of each host starts again on vX.Y.Z, after its last session]
     R1 --> R2[riff starts the lead container again on vX.Y.Z, at the end of its turn]
     R2 --> R3[The job Check the deploy reads the Cloud Run log and sets the status riff/deploy-check of the tag]
-    R3 -- "wakes the lead: the deploy passed, and your container runs vX.Y.Z" --> J{riff release check vX.Y.Z}
-    J -- PASS --> K[riff resumes. Release issue closes. riff wave end N. Next wave starts]
-    J -- FAIL --> L{Lead: fix forward or roll back}
+    R3 --> J{"riff runs the checks of riff release check vX.Y.Z by itself"}
+    J -- "PASS: wakes the lead with each check" --> K[riff resumes. Release issue closes. riff wave end N. Next wave starts]
+    J -- "FAIL: wakes the lead with each check, and each admin in riff chat" --> L{"The riff stays paused. Lead: fix forward or roll back"}
     L -- fix forward --> L1[Issue, fix merges: the release A.B.C of main, the same cycle] --> C
     L -- roll back --> M{{"HUMAN GATE 2: riff release approve vPREV of riff release rollback vPREV"}}
-    M --> N[Old release deployed. riff release check vPREV. riff resumes. Issue with the facts]
+    M --> N[Old release deployed. The checks of vPREV, the log by a person on a host. riff resumes. Issue with the facts]
 ```
 
 The gates:
@@ -8530,6 +8530,7 @@ The gates:
 | Hold | a lead of another repository, in a critical place | `riff release hold vX.Y.Z REASON` | `approve` refuses until the lead ends the hold, or a person passes `--over-holds` |
 | HUMAN GATE 2: rollback | an admin, in a terminal | `riff release approve vPREV` | the new release keeps serving; the riff stays paused |
 | Log check | the CI job `Check the deploy`, as `riff-check`, 5 minutes after the job `Deploy` (see [Check the release after the deploy](#check-the-release-after-the-deploy)) | `riff cloud check shared` sets the commit status `riff/deploy-check` of the tag | the watch of the deploy waits up to 30 minutes for it; `riff release check` refuses and says when the job ends |
+| Checks after the deploy | riff: the watch of the deploy, by itself, after the job `Check the deploy`; the lead by hand, when it must (see [Run the checks after a deploy by hand](#run-the-checks-after-a-deploy-by-hand)) | the checks of `riff release check vX.Y.Z` | a failed check: the riff stays paused until an admin resumes it (`riff resume --riff`), or the lead rolls back |
 
 The state of the current release in `riff release status` is `building`,
 `built`, `tested`, `published`, `waiting`, `deploying`, `deployed`,
@@ -8620,9 +8621,9 @@ sequenceDiagram
 | The pull request of the next version | `riff release cut` | the Gate failed (the failed jobs; the watch stays), the pull request merged (next: the next step of the release), or it closed with no merge (next: `riff release cut`). A Gate that passed gets no message: the pull request merges by itself |
 | The real-session test | `riff release test --host HOST` | the test passed (next: `riff release cut`), or failed |
 | The CI run of the tag | `riff release cut` | the job `Deploy` waits for a person (each admin gets the line in `riff chat`), or a job failed |
-| The job `Deploy` | `riff release approve`, `retry`, `rollback` | the job failed (the failed jobs), or it passed, your container runs the release, and the job `Check the deploy` set its status or ended (see [Wait for the new riff before the check](#wait-for-the-new-riff-before-the-check) and [Check the release after the deploy](#check-the-release-after-the-deploy)) |
+| The job `Deploy` | `riff release approve`, `retry`, `rollback` | the job failed (the failed jobs), or it passed, your container runs the release, the job `Check the deploy` set its status or ended, and riff ran the checks after the deploy by itself: the result of each check (see [Wait for the new riff before the check](#wait-for-the-new-riff-before-the-check) and [Check the release after the deploy](#check-the-release-after-the-deploy)) |
 | The wave | `riff host join` | the last open item of the current wave closed (next: `riff release test`, then `riff release cut`); from the release issue to the check, it also gives the step of the release to `riff who` and the TUI |
-| The check of the lead | the watch of the job `Deploy`, at its end | never: it gives the step to `riff who` and the TUI (see [See who acts next on the release](#see-who-acts-next-on-the-release)) |
+| The check after the deploy | the watch of the job `Deploy`, at its end | never: it gives the step to `riff who` and the TUI (see [See who acts next on the release](#see-who-acts-next-on-the-release)) |
 
 The message ends with `next:` and the command of the next step. A
 second command for the same operation, for example a second `riff
@@ -8754,7 +8755,7 @@ release  v3.3.0: the deploy runs; the riff is paused
 | The release is published | `v3.3.0: the CI run of the tag builds` | nobody: the jobs before `Deploy` run |
 | The job `Deploy` waits | `v3.3.0: the deploy waits for a person (riff release approve v3.3.0)` | a person in a terminal |
 | The deploy runs | `v3.3.0: the deploy runs; the riff is paused` | nobody: the job runs |
-| The deploy passed | `v3.3.0: the deploy passed; it waits for the check of the lead of como-technologies/riff` | the lead: `riff release check v3.3.0` |
+| The deploy passed | `v3.3.0: the deploy passed; it waits for the checks after the deploy` | riff: it runs the checks by itself after the job `Check the deploy`; after a check that could not run, the lead: `riff release check v3.3.0` |
 | The deploy failed | `v3.3.0: the deploy failed; it waits for the check of the lead of como-technologies/riff` | the lead: `riff release check v3.3.0` files the issue |
 | A check failed | `v3.3.0: the check failed: an admin resumes or rolls back` | an admin: `riff resume --riff`, or a rollback |
 | A check failed, and the riff runs | `v3.3.0: the check failed: the lead of como-technologies/riff fixes forward or rolls back` | the lead |
@@ -8829,9 +8830,9 @@ sequenceDiagram
 | `riff release cut` | the command | the tag, the CI run that builds, and the pull request of the next version |
 | The job `Deploy` waits | the watch of the daemon | the deploy waits for a person: hold now, when you are in a critical place |
 | `riff release approve` | the command | the riff is paused: stop at your next step, and keep your state in your notes |
-| The job `Deploy` ends | the watch of the daemon | the deploy passed (the daemon of your host starts again on the release after its sessions), or it failed (the old revision still serves). The note of a pass comes with the message to the lead of the release: when its container runs the release, and the job `Check the deploy` set its status or ended |
-| `riff release check` | the command | the checks passed and the riff runs again, or a check failed, or the deploy had failed |
-| `riff release check`, an unknown result | the command | the checks could not all run, and no check failed, for example when the sign-in of gcloud ended: the riff stays paused, and the lead checks again after a sign-in on the host |
+| The job `Deploy` ends | the watch of the daemon | the deploy failed (the old revision still serves). After a pass, riff runs the checks, and the note is the note of their result, in the next row. When the job `Check the deploy` did not end in 30 minutes, the note says that the deploy passed (the daemon of your host starts again on the release after its sessions) |
+| `riff release check`, or the checks of the watch of the deploy | the command, or the watch of the daemon | the checks passed and the riff runs again, or a check failed, or the deploy had failed |
+| `riff release check`, or the checks of the watch, an unknown result | the command, or the watch of the daemon | the checks could not all run, and no check failed, for example when the sign-in of gcloud ended: the riff stays paused, and the lead checks again after a sign-in on the host |
 | `riff release check` before the end of the job `Check the deploy` | no one: the command refuses and changes nothing | nothing |
 | `riff release rollback` | the command | the older release deploys: hold now, when you are in a critical place |
 
@@ -8896,18 +8897,19 @@ version, so the next release starts with no hold.
 
 #### Wait for the new riff before the check
 
-The lead runs `riff release check` in its container, and the riff
-daemon of the host answers each riff command there. A riff of the
-container that is older than the daemon can fail to read an answer.
-So the order after a deploy that passed is fixed: first the daemon of
-each host starts again on the release, then riff starts the container
-of the lead again on it, and only then the watch tells the lead to
-check. The check "each host takes the build" reads the build of the
-daemon of each host, so the watch waits for each host of the riff with
-`update.auto` on, not only for its own host. Each daemon sends its build
-and its `update.auto` with the facts of its host, and the watch reads
-them from `who`. A daemon of an older riff sends no `update.auto`: the
-watch waits for it too.
+riff runs the checks after a deploy that passed by itself. The check
+"each host takes the build" reads the build of the daemon of each host.
+The lead runs its next step in its container, and the riff daemon of
+the host answers each riff command there. A riff of the container that
+is older than the daemon can fail to read an answer. So the order after
+a deploy that passed is fixed: first the daemon of each host starts
+again on the release, then riff starts the container of the lead again
+on it, and only then the watch runs the checks and tells the lead the
+result. The watch waits for each host of the riff with `update.auto`
+on, not only for its own host. Each daemon sends its build and its
+`update.auto` with the facts of its host, and the watch reads them from
+`who`. A daemon of an older riff sends no `update.auto`: the watch
+waits for it too.
 
 ```mermaid
 sequenceDiagram
@@ -8915,31 +8917,32 @@ sequenceDiagram
     participant D as riff daemon (the host)
     participant O as riff daemon (each other host)
     participant L as the lead (its container)
-    Note over W: the job Deploy passed: the message waits
+    Note over W: the job Deploy passed: the checks wait
     D->>D: riff update, then a new start on the release, after its last session
     O->>O: riff update, then a new start on the release
     O->>W: the facts of its host in who: the build of the release
     L->>D: the end of a turn: the Stop hook
     D->>L: a new container on the release: claude --resume
-    W->>L: the deploy passed, and your container runs the release. next: riff release check
+    W->>W: the checks of riff release check
+    W->>L: the result of each check, and your container runs the release
 ```
 
-The lead does nothing until the message comes. The message to the lead,
-and the note to the other leads, come in the same look:
-
-```text
-The deploy of v3.3.0 passed: https://github.com/como-technologies/riff/actions/runs/9. Your container runs v3.3.0, as the riff daemon of this host does. next: riff release check v3.3.0
-```
+The lead does nothing until the message comes. The message says that
+the container of the lead runs the release, for example `Your container
+runs v3.3.0, as the riff daemon of this host does.` See
+[Check the release after the deploy](#check-the-release-after-the-deploy)
+for the whole message.
 
 The watch waits for no daemon on a host with `update.auto` off, and for
 no lead on a host with no lead of the repository. The watch also waits
 for the job `Check the deploy` (see
 [Check the release after the deploy](#check-the-release-after-the-deploy)).
-After 30 minutes it tells the lead all the same, and says what it
-waited for, for example `riff waited 30 minutes, but your container
-still runs an old riff`, or a host that still runs the old build: `the
-riff daemon of bob@pangolin still runs v3.2.0, not v3.3.0`. To see the
-build of the daemon of each host, look at the part `Hosts`:
+After 30 minutes it runs the checks all the same, and the message says
+what it waited for, for example `riff waited 30 minutes, but your
+container still runs an old riff`, or a host that still runs the old
+build: `the riff daemon of bob@pangolin still runs v3.2.0, not v3.3.0`.
+Then the check "each host takes the build" fails. To see the build of
+the daemon of each host, look at the part `Hosts`:
 
 ```sh
 riff who
@@ -8957,44 +8960,68 @@ riff --version
 
 #### Check the release after the deploy
 
-The lead runs the checks in its container (`riff lead start`), when
-the message of the watch of the deploy names this step:
-
-```sh
-riff release check v3.3.0
-```
-
-The lead gets that step after the job `Deploy` passed, and after two
-waits. First, its container runs the release (see
+riff runs the checks after the deploy by itself, and nobody runs a
+command for them. The watch of the deploy runs the checks of `riff
+release check` after the job `Deploy` passed, and after two waits.
+First, the container of the lead runs the release (see
 [Wait for the new riff before the check](#wait-for-the-new-riff-before-the-check)).
 Second, the CI job `Check the deploy` read the Cloud Run log: the watch
 waits until the job sets the status `riff/deploy-check` of the tag, or
 until the job ends. That is about 6 minutes after the end of the job
-`Deploy`. The note to the other leads waits too. A run by hand, as of
-`riff release rollback`, has no such job, and the watch waits for none.
-
-In the container, riff reaches riff-server through the riff daemon of
-the host, as the riff tools do:
+`Deploy`. A run by hand, as of `riff release rollback`, has no such
+job, and the watch waits for none.
 
 ```mermaid
-sequenceDiagram
-    participant C as riff release check (the lead, in its container)
-    participant D as riff daemon (the host)
-    participant S as riff-server
-    C->>D: the build, the hosts, the keys (on RIFF_SOCKET)
-    D->>S: the calls, with the sign-in of the person on the host
-    S-->>D: the answers
-    D-->>C: the answers
+flowchart TD
+    P["the job Deploy passed, and the waits ended"] --> K["the watch of the deploy: the checks of riff release check, the result on the release issue"]
+    K --> R{"each check passed?"}
+    R -- yes --> C["riff closes the release issue, and resumes the riff"]
+    C --> M["the lead gets one message with each check"]
+    R -- no --> S["the riff stays paused"]
+    S --> F["the lead gets one message with each check"]
+    F --> A["each admin gets one line in riff chat"]
+    M --> N["each other lead gets the note of the result"]
+    A --> N
 ```
 
-No person signs in to Google Cloud for the check, and `riff release
+When each check passes, the lead gets one message, with the result of
+each check and the next step:
+
+```text
+The deploy of v3.3.0 passed: https://github.com/como-technologies/riff/actions/runs/9. riff ran the checks after the deploy, and each passed. riff closed the release issue #7, and resumed the riff. Your container runs v3.3.0, as the riff daemon of this host does. next: riff wave end N, for the wave of the release
+
+- riff server shows the build: passed
+- riff-server reads the keys of the GitHub Apps: passed
+- no run of 503 longer than 20 s: passed
+- no 500 of riff-server: passed
+- no 401 or 429 of the token store: passed
+- no old instance takes the lease: passed
+- each host takes the build: passed
+```
+
+riff resumes the riff as the person of the host of the watch: the
+person who ran `riff release approve`, or the person of the lead. When
+riff-server refuses the resume, for example for a person who is no
+admin, or with the policy `required` of the proof of presence, the
+message says why, and names `riff resume --riff` for an admin.
+
+When a check fails, or cannot run, the riff stays paused. The lead
+gets the result of each check and the next step: fix forward, or roll
+back. Each admin gets one line in `riff chat`:
+
+```text
+@mike riff release v3.3.0: a check after its deploy failed, and the riff stays paused: https://github.com/como-technologies/riff/issues/7. mike gave this fact. The release issue names each check. An admin resumes with riff resume --riff, or the lead rolls back.
+```
+
+The note to the other leads comes in the same look as the message. No
+person signs in to Google Cloud for the check, and `riff release
 check` runs no `gcloud`. The CI job `Check the deploy` reads the Cloud
 Run log. It runs after a pass of the job `Deploy` in the CI run of the
 tag, and waits 5 minutes. Then it signs in as `riff-check` (see
 [Let CI read the log after a deploy](#let-ci-read-the-log-after-a-deploy)),
 runs `riff cloud check shared` of the release, and sets the commit
-status `riff/deploy-check` of the tag. `riff release check` takes the
-four checks of the log from that status.
+status `riff/deploy-check` of the tag. The checks take the four checks
+of the log from that status.
 
 ```mermaid
 sequenceDiagram
@@ -9003,16 +9030,15 @@ sequenceDiagram
     participant G as Cloud Logging
     participant H as GitHub
     participant W as the watch of the deploy
-    participant L as riff release check (the lead)
+    participant L as the lead
     D->>C: the time before the deploy
     Note over C: waits 5 minutes
     C->>G: gcloud logging read
     G-->>C: the lines
     C->>H: the status riff/deploy-check of the tag
     W->>H: each minute: the status, and the jobs of the run
-    W->>L: the deploy passed. next: riff release check
-    L->>H: the status riff/deploy-check of the tag
-    H-->>L: the four checks of the log
+    H-->>W: the four checks of the log
+    W->>L: the result of each check
 ```
 
 The state of the status is `success` when each check of the log
@@ -9024,32 +9050,18 @@ gh api repos/como-technologies/riff/commits/v3.3.0/status \
   --jq '.statuses[] | select(.context == "riff/deploy-check") | .state + ": " + .description'
 ```
 
-The message of the watch says what the job found when a check failed,
-or when the job gave no result:
-
-```text
-The deploy of v3.3.0 passed: https://github.com/como-technologies/riff/actions/runs/9. The job Check the deploy found a failed check of the log: a run of 503 took 25 s. Your container runs v3.3.0, as the riff daemon of this host does. next: riff release check v3.3.0
-```
-
-A status `error`, and a job that ended with no status, give `The check
-of the log has no result:` and the reason. After 30 minutes with no
-status and no end of the job, the message goes all the same: `riff
-waited 30 minutes, but the job Check the deploy of URL did not end`.
-
-A check before the job sets the status refuses, and changes nothing:
-riff makes no release issue, writes no comment, and tells the other
-leads nothing. riff names the CI run and the time when the job ends:
-
-```text
-riff release check v3.3.0: the job Check the deploy of https://github.com/como-technologies/riff/actions/runs/9 did not end. It ends at about 20:09 UTC. riff changed nothing, and told the other leads nothing. next: riff release check v3.3.0 after the end of the job
-```
-
-After the end of the job, a missing status makes each check of the log
-unknown, and riff names the check of a person (see
+A failed check of the log names what the job found, for example `- no
+run of 503 longer than 20 s: failed: a run of 503 took 25 s`. After the
+end of the job, a missing status makes each check of the log unknown,
+and riff names the check of a person (see
 [Check the log of a deploy by hand](#check-the-log-of-a-deploy-by-hand)).
 A status `error` also makes each check of the log unknown, with the
 reason of the job. riff changes nothing but the comment on the
-release issue, and the riff stays paused.
+release issue, and the riff stays paused. After 30 minutes with no
+status and no end of the job, the watch runs no check: the message says
+`riff waited 30 minutes, but the job Check the deploy of URL did not
+end`, and its next step is `riff release check v3.3.0` (see
+[Run the checks after a deploy by hand](#run-the-checks-after-a-deploy-by-hand)).
 
 riff checks that:
 
@@ -9073,23 +9085,67 @@ at the end of a turn of the lead, and the lead goes on with its
 conversation. You stop no container. See
 [The lead starts again on the new riff](how-it-works.md#the-lead-starts-again-on-the-new-riff).
 
-riff prints the result of each check, and writes it on the release
-issue. When each check passes, riff closes the release issue and
-resumes the riff. When a check fails, the lead fixes forward (see
-[Fix forward after a failed check](#fix-forward-after-a-failed-check)),
-or rolls back. When the job `Deploy` failed, the old
-revision still serves: riff files an issue with the failed jobs and the
-run, and resumes the riff. When GitHub fails a call, see
+riff writes the result of each check on the release issue, with the CI
+run of the deploy. When each check passes, riff closes the release
+issue and resumes the riff. When a check fails, the lead fixes forward
+or rolls back (see
+[Fix forward after a failed check](#fix-forward-after-a-failed-check)).
+When the job `Deploy` failed, the old revision still serves: the lead
+runs `riff release check`, riff files an issue with the failed jobs and
+the run, and resumes the riff. When GitHub fails a call, see
 [When GitHub fails a call of a release command](#when-github-fails-a-call-of-a-release-command).
+
+#### Run the checks after a deploy by hand
+
+The lead runs the same checks by hand in its container (`riff lead
+start`): after a failed job `Deploy`, after a check of the log by hand,
+or when the job `Check the deploy` did not end after 30 minutes (see
+[Check the log of a deploy by hand](#check-the-log-of-a-deploy-by-hand)):
+
+```sh
+riff release check v3.3.0
+```
+
+riff prints the result of each check, and writes it on the release
+issue, as the watch does. In the container, riff reaches riff-server
+through the riff daemon of the host, as the riff tools do:
+
+```mermaid
+sequenceDiagram
+    participant C as riff release check (the lead, in its container)
+    participant D as riff daemon (the host)
+    participant S as riff-server
+    C->>D: the build, the hosts, the keys (on RIFF_SOCKET)
+    D->>S: the calls, with the sign-in of the person on the host
+    S-->>D: the answers
+    D-->>C: the answers
+```
+
+A check before the job sets the status refuses, and changes nothing:
+riff makes no release issue, writes no comment, and tells the other
+leads nothing. riff names the CI run and the time when the job ends:
+
+```text
+riff release check v3.3.0: the job Check the deploy of https://github.com/como-technologies/riff/actions/runs/9 did not end. It ends at about 20:09 UTC. riff changed nothing, and told the other leads nothing. next: riff release check v3.3.0 after the end of the job
+```
+
+A check of the same CI run with the same result as the last check on
+the release issue changes nothing, for example after the checks of the
+watch: riff writes no second comment, closes nothing, resumes nothing,
+and tells the other leads nothing:
+
+```text
+The release issue #7 has this result of this deploy already: riff changed nothing.
+```
 
 #### Check the log of a deploy by hand
 
 A run by hand, as of `riff release rollback`, has no job `Check the
-deploy`. Then `riff release check` names the command for a person on a
-host, with the time of the start of the job `Deploy` and the commit of
-the tag. It names it too after a job `Check the deploy` that ended with
-no status, for example a job that a person cancelled. That person signs
-in with `gcloud auth login`, and runs it in a clone:
+deploy`. Then the checks after the deploy name the command for a person
+on a host, with the time of the start of the job `Deploy` and the
+commit of the tag. They name it too after a job `Check the deploy` that
+ended with no status, for example a job that a person cancelled. That
+person signs in with `gcloud auth login`, and runs it in a clone:
 
 ```sh
 riff cloud check shared --since 2026-10-18T20:00:00Z --commit COMMIT
@@ -9099,7 +9155,8 @@ riff cloud check shared --since 2026-10-18T20:00:00Z --commit COMMIT
 hour ago, and prints the result of each of the four checks. With
 `--commit`, it also sets the status `riff/deploy-check` of that commit,
 with `gh`. It exits with 1 when a check failed, or when it could not
-read the log. Then the lead runs `riff release check` again.
+read the log. Then the lead runs `riff release check` again (see
+[Run the checks after a deploy by hand](#run-the-checks-after-a-deploy-by-hand)).
 
 #### When GitHub fails a call of a release command
 
@@ -9585,10 +9642,12 @@ run, and asks yes or no. With `yes`, it pauses the whole riff, which
 tells each other lead, then approves the run with the comment `Release
 v3.3.0`. Then it registers the watch of the job `Deploy`: the daemon
 wakes the lead when the job passes or fails. The pause is only for the
-deploy: `riff release check` resumes the riff. When no run waits, riff
-says so and changes nothing. When the approval fails, the riff stays
-paused: run `riff release approve v3.3.0` again, or `riff resume
---riff`.
+deploy: after the deploy, riff runs the checks by itself, and resumes
+the riff when each check passes (see
+[See what comes after the approve](#see-what-comes-after-the-approve)).
+When no run waits, riff says so and changes nothing. When the
+approval fails, the riff stays paused: run `riff release approve
+v3.3.0` again, or `riff resume --riff`.
 
 ### See which job builds each binary of a release
 
@@ -9702,6 +9761,37 @@ An admin approves each deploy to the shared riff with
 `riff release approve` in a plain terminal: see
 [Approve the deploy](#approve-the-deploy). Do not approve in the GitHub
 app or on the page of the run: they do not pause the riff.
+
+#### See what comes after the approve
+
+After the approve, you do nothing more for the deploy. riff prints
+what it did, and the next step:
+
+```text
+Approved: the deploy of v3.3.0 runs: https://github.com/como-technologies/riff/actions/runs/9
+riff watches the deploy of v3.3.0. The lead gets one message when it ends.
+next: nothing for you: after the deploy, riff runs the checks of riff release check v3.3.0 by itself, tells the lead the result, and resumes the riff when each check passes. When a check fails, riff tells each admin in riff chat.
+```
+
+The riff stays paused while the job `Deploy` runs, and for about 6
+minutes more, while the job `Check the deploy` reads the Cloud Run log.
+Then riff runs the checks (see
+[Check the release after the deploy](#check-the-release-after-the-deploy)).
+When each check passes, the riff runs again, and you get no line. To
+see the state of the riff and of the release:
+
+```sh
+riff who
+```
+
+When a check fails, or cannot run, the riff stays paused, and you get
+one line of riff-bot in `riff chat`, with the release issue. Read the
+result there. Then resume the riff, or let the lead roll back (see
+[Roll back to an older release](#roll-back-to-an-older-release)):
+
+```sh
+riff resume --riff
+```
 
 #### Let only an approved job deploy
 
@@ -9840,7 +9930,8 @@ gcloud storage rm 'gs://como-riff-state/log/**' 'gs://como-riff-state/checkpoint
 The lead runs these commands. Each deploy waits for the approval of a
 person, as each release does (see
 [Approve the deploy](#approve-the-deploy)).
-Then the lead runs `riff release check` with the tag that deploys.
+Then riff runs the checks after the deploy of that tag by itself (see
+[Check the release after the deploy](#check-the-release-after-the-deploy)).
 
 #### Run a failed deploy again
 
@@ -9875,8 +9966,13 @@ riff release approve v3.2.0
 ```
 
 riff refuses a tag that is not a published release older than the
-newest one. After the deploy, the lead runs
-`riff release check v3.2.0`, and files an issue with the facts.
+newest one. After the deploy, riff runs the checks of v3.2.0 by
+itself. The run by hand has no job `Check the deploy`, so the checks of
+the log cannot run, and the riff stays paused. A person checks the log
+on a host (see
+[Check the log of a deploy by hand](#check-the-log-of-a-deploy-by-hand)).
+Then the lead runs `riff release check v3.2.0`, and files an issue with
+the facts.
 
 The job `Deploy` compiles nothing: it takes `riff-server` and `riff`
 from the GitHub release of the tag. A release with no static files has

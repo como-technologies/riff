@@ -1235,7 +1235,9 @@ enum ReleaseCommand {
     /// an admin said approve in riff chat. It finds the CI run of the
     /// tag that waits for the environment production, shows the tag, the
     /// commit and the run, and asks yes or no. On yes, it pauses the
-    /// whole riff, which tells each other lead, then approves.
+    /// whole riff, which tells each other lead, then approves. After the
+    /// deploy, riff runs the checks of riff release check by itself, and
+    /// resumes the riff when each check passes.
     ///
     /// It refuses while a lead holds the version (riff release hold).
     /// A person in a plain terminal passes --over-holds to approve all
@@ -1268,7 +1270,9 @@ enum ReleaseCommand {
     },
     /// Do the checks after the deploy of a release
     ///
-    /// The lead runs it after the job Deploy. It checks that riff server
+    /// After a pass of the job Deploy, riff runs these checks by itself.
+    /// The lead runs them by hand, for example after a failed job Deploy,
+    /// or after a check of the log by hand. It checks that riff server
     /// shows the build, and that each host has the build. It takes the
     /// four checks of the Cloud Run log from the status riff/deploy-check
     /// that the CI job Check the deploy sets: no run of 503 longer than
@@ -1277,7 +1281,9 @@ enum ReleaseCommand {
     /// the result on the release issue.
     /// When each check passes, it closes the release issue and resumes
     /// the riff. After a failed deploy job, it files an issue with the
-    /// log and resumes the riff: the old revision still serves.
+    /// log and resumes the riff: the old revision still serves. A check
+    /// with the same result of the same CI run as the last check on the
+    /// release issue changes nothing.
     Check {
         /// The release tag, for example v3.3.0.
         tag: String,
@@ -4202,10 +4208,7 @@ async fn release_cycle(command: &ReleaseCommand, server: &str, reach: &Reach) ->
                     println!("Approved: the deploy of {} runs: {}", run.tag, run.url);
                     watch_started(reach, &here, approved(&run)).await;
                     tell_other_leads(reach, &here, riff::hold::Step::Approved, &run.tag).await;
-                    println!(
-                        "next: the lead runs riff release check {} after the deploy",
-                        run.tag
-                    );
+                    println!("{}", text::release_approved_next(&run.tag));
                 }
             }
         }
@@ -4225,10 +4228,18 @@ async fn release_cycle(command: &ReleaseCommand, server: &str, reach: &Reach) ->
                     resume_after_check(reach).await;
                     tell_other_leads(reach, &here, riff::hold::Step::NotDeployed, tag).await;
                 }
+                // The watch of the deploy, or a run before, wrote this
+                // result already (01M8JZYM3JG80CWM07AQVMA1S8).
+                Checked::Ran {
+                    issue,
+                    changed: false,
+                    ..
+                } => println!("{}", text::release_check_same(issue)),
                 Checked::Ran {
                     lines,
                     passed,
                     issue,
+                    ..
                 } => {
                     println!("The result is on the release issue #{issue}.");
                     if passed {

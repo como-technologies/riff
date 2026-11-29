@@ -267,12 +267,7 @@ impl Reach {
         let hosts = self
             .who(true)
             .await
-            .map(|sessions| {
-                riff_client::daemons::hosts(&sessions)
-                    .into_iter()
-                    .map(|h| (format!("{}@{}", h.user, h.host), h.facts.build))
-                    .collect()
-            })
+            .map(|sessions| crate::cycle::Served::hosts_of(&sessions))
             .map_err(|e| format!("{e:#}"));
         let keys = self.keys_fault().await.map_err(|e| format!("{e:#}"));
         crate::cycle::Served {

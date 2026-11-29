@@ -1,6 +1,6 @@
 //! The lines of riff-bot that riff writes for a person: the line of
-//! `riff release cut`, the ask while a deploy waits, and the lines of the
-//! daemon about a lead
+//! `riff release cut`, the ask while a deploy waits, the checks after a
+//! deploy that did not pass, and the lines of the daemon about a lead
 //! (01M74BPHQZHXFYYNXAJ1WFASQQ). A question for a person gets no line
 //! (01M75QTMB42NME9Z2Y0XC0AN97): the Waves tab and `riff questions` show it.
 //!
@@ -43,6 +43,7 @@
 //! |---|---|---|---|
 //! | `release_published` | `riff release cut` | yes | each admin, and the giver |
 //! | `release_waits` | the watch of the deploy | yes | each admin, and the giver |
+//! | `release_check_failed` | the watch of the deploy, after its checks | yes | each admin, and the giver |
 //! | `lead_started`, `lead_waits`, `lead_no_main`, `lead_failed`, `lead_stale`, `lead_no_network`, `lead_cannot_start` | the daemon | no | no one |
 //!
 //! A line that names a person with `@USER` wakes the terminals of that
@@ -167,7 +168,9 @@ pub fn line(fact: &BotFact, facts: &Facts<'_>) -> Result<Line, String> {
     let repo = me.place().repo_text();
     let release = matches!(
         fact,
-        BotFact::ReleasePublished { .. } | BotFact::ReleaseWaits { .. }
+        BotFact::ReleasePublished { .. }
+            | BotFact::ReleaseWaits { .. }
+            | BotFact::ReleaseCheckFailed { .. }
     );
     if release && !facts.project {
         return Err(no_project(&repo));
@@ -210,6 +213,23 @@ pub fn line(fact: &BotFact, facts: &Facts<'_>) -> Result<Line, String> {
                 body.push_str(&format!(" A hold stands: {}", each.join(" ")));
             }
             body
+        }
+        BotFact::ReleaseCheckFailed {
+            tag,
+            issue,
+            unknown,
+        } => {
+            let result = match unknown {
+                true => "riff could not do each check after its deploy",
+                false => "a check after its deploy failed",
+            };
+            format!(
+                "{}riff release {}: {result}, and the riff stays paused: \
+                 https://github.com/{repo}/issues/{issue}. {gave} The release issue names each \
+                 check. An admin resumes with riff resume --riff, or the lead rolls back.",
+                mention(admins),
+                version(tag)?
+            )
         }
         BotFact::LeadStarted => format!(
             "riff started {lead} again on the new riff, and its conversation goes on. Attach \
@@ -258,7 +278,9 @@ pub fn line(fact: &BotFact, facts: &Facts<'_>) -> Result<Line, String> {
         }
     };
     let named: &[&str] = match fact {
-        BotFact::ReleasePublished { .. } | BotFact::ReleaseWaits { .. } => admins,
+        BotFact::ReleasePublished { .. }
+        | BotFact::ReleaseWaits { .. }
+        | BotFact::ReleaseCheckFailed { .. } => admins,
         BotFact::LeadStarted
         | BotFact::LeadWaits
         | BotFact::LeadNoMain
@@ -427,6 +449,38 @@ mod tests {
         );
     }
 
+    /// 01M8JZYM0RT67TXA29YSV9X9ZN: the line of the checks after a deploy
+    /// that did not pass names each admin, the release issue and the two
+    /// ways on. A check that could not run has its own words.
+    #[test]
+    fn the_line_of_a_failed_check_names_each_admin_and_the_release_issue() {
+        let me = me();
+        let at = facts(&me, &["brett", "mike"]);
+        let failed = |unknown| BotFact::ReleaseCheckFailed {
+            tag: "v3.3.0".into(),
+            issue: 7,
+            unknown,
+        };
+        let line = line(&failed(false), &at).unwrap();
+        assert_eq!(
+            line.body,
+            "@brett @mike riff release v3.3.0: a check after its deploy failed, and the riff \
+             stays paused: https://github.com/o/r/issues/7. mike gave this fact. The release \
+             issue names each check. An admin resumes with riff resume --riff, or the lead rolls \
+             back."
+        );
+        assert_eq!(line.to, [Selector::name("brett"), Selector::name("mike")]);
+        let unknown = super::line(&failed(true), &at).unwrap();
+        assert!(
+            unknown.body.starts_with(
+                "@brett @mike riff release v3.3.0: riff could not do each check after its \
+                 deploy, and the riff stays paused:"
+            ),
+            "{}",
+            unknown.body
+        );
+    }
+
     /// 01M77F60MR8WZTMFJ5CF2295Q6: each line of a release names who gave
     /// the fact, the person or the lead of the person, with no `@`. In the
     /// ask, the giver comes before the command and each text of a hold.
@@ -501,6 +555,11 @@ mod tests {
                 run: 9,
                 reminder: true,
             },
+            BotFact::ReleaseCheckFailed {
+                tag: "v3.3.0".into(),
+                issue: 7,
+                unknown: false,
+            },
         ] {
             let refused = line(&fact, &elsewhere).unwrap_err();
             assert_eq!(refused, no_project("o/r"), "{fact:?}");
@@ -550,6 +609,11 @@ mod tests {
                     tag: tag.into(),
                     run: 9,
                     reminder: false,
+                },
+                BotFact::ReleaseCheckFailed {
+                    tag: tag.into(),
+                    issue: 7,
+                    unknown: false,
                 },
             ];
             for fact in each {

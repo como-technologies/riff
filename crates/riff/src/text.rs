@@ -2024,48 +2024,112 @@ pub fn deploy_check_runs(url: &str) -> String {
     format!("the job Check the deploy of {url} did not end")
 }
 
-/// The words of the message of a deploy that passed for what the job
-/// `Check the deploy` found (01M77BT0489T9R084WEFHPMCR5): the failed
-/// checks of the log, or the reason when it found no result. A pass of
-/// each check has no words: the check of the lead says it.
+/// The start of the message of the watch of the deploy of `tag` in the CI
+/// run `run`, after the checks after the deploy that riff ran by itself and
+/// that each passed (01M8JZYKXTNKKKFW1SWXGS508Z): up to the result of the
+/// resume ([`watch_resumed`]).
 ///
 /// ```
-/// use riff::cycle::LogMeasures;
-///
-/// assert_eq!(riff::text::deploy_check_found(&Ok(LogMeasures::default())), None);
-/// let failed = LogMeasures { longest_503: 25, replies_500: 2, ..LogMeasures::default() };
 /// assert_eq!(
-///     riff::text::deploy_check_found(&Ok(failed)).unwrap(),
-///     "The job Check the deploy found a failed check of the log: a run of 503 took 25 s; 2 \
-///      replies 500."
-/// );
-/// assert_eq!(
-///     riff::text::deploy_check_found(&Err("the status says: no log.".into())).unwrap(),
-///     "The check of the log has no result: the status says: no log."
+///     riff::text::deploy_checked("v3.3.0", "https://x/runs/9", 7),
+///     "The deploy of v3.3.0 passed: https://x/runs/9. riff ran the checks after the deploy, \
+///      and each passed. riff closed the release issue #7"
 /// );
 /// ```
-pub fn deploy_check_found(found: &Result<crate::cycle::LogMeasures, String>) -> Option<String> {
-    match found {
-        Ok(m) if m.passed() => None,
-        Ok(m) => {
-            let failed: Vec<String> = m
-                .verdicts()
-                .into_iter()
-                .filter_map(|(_, v)| match v {
-                    crate::cycle::Verdict::Failed(why) => Some(why),
-                    _ => None,
-                })
-                .collect();
-            Some(format!(
-                "The job Check the deploy found a failed check of the log: {}.",
-                failed.join("; ")
-            ))
-        }
-        Err(why) => Some(format!(
-            "The check of the log has no result: {}.",
-            why.trim_end_matches('.')
-        )),
+pub fn deploy_checked(tag: &str, run: &str, issue: u64) -> String {
+    format!(
+        "The deploy of {tag} passed: {run}. riff ran the checks after the deploy, and each \
+         passed. riff closed the release issue #{issue}"
+    )
+}
+
+/// The end of the sentence of [`deploy_checked`]: the resume of the whole
+/// riff passed, or its fault and the step of an admin
+/// (01M8JZYKXTNKKKFW1SWXGS508Z).
+///
+/// ```
+/// use riff::text::watch_resumed;
+///
+/// assert_eq!(watch_resumed(&Ok(())), ", and resumed the riff.");
+/// assert_eq!(
+///     watch_resumed(&Err("mike is not an admin.".into())),
+///     ", but could not resume the riff: mike is not an admin. An admin runs riff resume --riff to \
+///      resume it."
+/// );
+/// ```
+pub fn watch_resumed(resumed: &Result<(), String>) -> String {
+    match resumed {
+        Ok(()) => ", and resumed the riff.".to_owned(),
+        Err(e) => format!(
+            ", but could not resume the riff: {}. An admin runs riff resume --riff to resume it.",
+            e.trim_end_matches('.')
+        ),
     }
+}
+
+/// The start of the message of the watch of the deploy of `tag` in the CI
+/// run `run`, after the checks after the deploy that riff ran by itself,
+/// when a check failed, or with `unknown` when no check failed and one or
+/// more could not run (01M8JZYKXTNKKKFW1SWXGS508Z). The riff stays paused.
+///
+/// ```
+/// assert_eq!(
+///     riff::text::deploy_check_failed("v3.3.0", "https://x/runs/9", 7, false),
+///     "The deploy of v3.3.0 passed: https://x/runs/9. riff ran the checks after the deploy, \
+///      and a check failed. The result is on the release issue #7. The riff stays paused, and \
+///      riff told each admin in riff chat."
+/// );
+/// assert!(
+///     riff::text::deploy_check_failed("v3.3.0", "https://x/runs/9", 7, true)
+///         .contains("and riff could not do each check.")
+/// );
+/// ```
+pub fn deploy_check_failed(tag: &str, run: &str, issue: u64, unknown: bool) -> String {
+    let result = match unknown {
+        true => "riff could not do each check",
+        false => "a check failed",
+    };
+    format!(
+        "The deploy of {tag} passed: {run}. riff ran the checks after the deploy, and {result}. \
+         The result is on the release issue #{issue}. The riff stays paused, and riff told each \
+         admin in riff chat."
+    )
+}
+
+/// The line of `riff release check` when the release issue `issue` has
+/// the same result of the same CI run already, for example after the
+/// check of the watch of the deploy (01M8JZYM3JG80CWM07AQVMA1S8).
+///
+/// ```
+/// assert_eq!(
+///     riff::text::release_check_same(7),
+///     "The release issue #7 has this result of this deploy already: riff changed nothing."
+/// );
+/// ```
+pub fn release_check_same(issue: u64) -> String {
+    format!(
+        "The release issue #{issue} has this result of this deploy already: riff changed nothing."
+    )
+}
+
+/// The line `next:` of `riff release approve` after the approval of the
+/// deploy of `tag` (01M8JZYKXTNKKKFW1SWXGS508Z): riff runs the checks after
+/// the deploy by itself.
+///
+/// ```
+/// assert_eq!(
+///     riff::text::release_approved_next("v3.3.0"),
+///     "next: nothing for you: after the deploy, riff runs the checks of riff release check \
+///      v3.3.0 by itself, tells the lead the result, and resumes the riff when each check passes. \
+///      When a check fails, riff tells each admin in riff chat."
+/// );
+/// ```
+pub fn release_approved_next(tag: &str) -> String {
+    format!(
+        "next: nothing for you: after the deploy, riff runs the checks of riff release check \
+         {tag} by itself, tells the lead the result, and resumes the riff when each check passes. \
+         When a check fails, riff tells each admin in riff chat."
+    )
 }
 
 /// Why `riff release check` could not do a check of the log: the status
@@ -2787,9 +2851,10 @@ pub fn release_refused(command: &str, refusal: crate::cycle::Refusal) -> String 
 /// );
 /// assert_eq!(line(ReleaseStep::Runs, true).unwrap(), "v3.3.0: the deploy runs; the riff is paused");
 /// assert_eq!(line(ReleaseStep::Runs, false).unwrap(), "v3.3.0: the deploy runs");
+/// // riff runs the checks after the deploy by itself (01M8JZYM6FGGP7B80EEJH7R7S4).
 /// assert_eq!(
 ///     line(ReleaseStep::Passed, true).unwrap(),
-///     "v3.3.0: the deploy passed; it waits for the check of the lead of o/r"
+///     "v3.3.0: the deploy passed; it waits for the checks after the deploy"
 /// );
 /// assert_eq!(
 ///     line(ReleaseStep::DeployFailed, true).unwrap(),
@@ -2828,7 +2893,7 @@ pub fn release_line(release: &riff_client::daemons::Release, paused: bool) -> Op
         (ReleaseStep::Runs, true) => "the deploy runs; the riff is paused".to_owned(),
         (ReleaseStep::Runs, false) => "the deploy runs".to_owned(),
         (ReleaseStep::Passed, true) => {
-            format!("the deploy passed; it waits for the check of the lead of {repo}")
+            "the deploy passed; it waits for the checks after the deploy".to_owned()
         }
         (ReleaseStep::DeployFailed, true) => {
             format!("the deploy failed; it waits for the check of the lead of {repo}")

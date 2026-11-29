@@ -55,7 +55,8 @@
 //!
 //! An open issue with the label [`crate::cycle::LABEL`] is a release
 //! whose checks after the deploy have not passed: the release issue
-//! closes only when `riff release check` passes ([`crate::cycle`]).
+//! closes only when the checks of `riff release check` pass
+//! ([`crate::cycle`]): of the watch of the deploy, or of the lead.
 //!
 //! ```mermaid
 //! flowchart TD

@@ -311,6 +311,11 @@ Approve it in a plain terminal, outside Claude Code:
 riff release approve v3.3.0
 ```
 
+After the deploy, riff runs the checks by itself, and resumes the riff
+when each check passes. When a check fails, riff tells you in `riff
+chat`: see
+[See what comes after the approve](development.md#see-what-comes-after-the-approve).
+
 You also give the other human gate: a rollback. See
 [Who tags and who approves a release](how-it-works.md#who-tags-and-who-approves-a-release)
 and [The release cycle](development.md#the-release-cycle).

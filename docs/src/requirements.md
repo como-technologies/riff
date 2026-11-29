@@ -9474,8 +9474,8 @@ of this part when they merge.
   `rollback`. The note is a message in the thread `release`. It names
   the version and the step, and says what comes next for that lead. A
   command posts the note of its own step. The watch of the daemon posts
-  the note of the wait and of the end of the deploy, in the same look
-  that wakes the lead of the release.
+  the note of the wait, of a failed deploy, and of a pass with no check
+  of the watch, in the same look that wakes the lead of the release.
 - **01M5SNV78EBAYY4SZ891DM2MQG** `riff release hold vX.Y.Z REASON` is
   the hold of a lead. It posts the reason in the thread `release` to
   each other lead of the riff. `riff release hold vX.Y.Z --end` ends the
@@ -9541,11 +9541,11 @@ of this part when they merge.
   leads while the riff daemon of its host runs an older riff than the
   release, or the lead of the repository on that host runs another riff
   than the daemon. One look posts both. The message says that the
-  container of the lead runs the new riff, and its next step is `riff
-  release check vX.Y.Z`. A host with `update.auto` off does not wait for
-  its daemon, and a host with no lead of the repository does not wait
-  for a lead. This supersedes 01M5RGD0RTXYA7FF5K1TH72MGX in part: the
-  time of the message of a deploy that passed.
+  container of the lead runs the new riff. A host with `update.auto` off
+  does not wait for its daemon, and a host with no lead of the
+  repository does not wait for a lead. This supersedes
+  01M5RGD0RTXYA7FF5K1TH72MGX in part: the time of the message of a
+  deploy that passed.
 - **01M6WFNDS76NESPXHMQPGHHQSS** The watch of a deploy that passed also
   holds its message to the lead and its note to the other leads while
   the riff daemon of another host of the riff with `update.auto` on runs
@@ -9637,13 +9637,11 @@ of this part when they merge.
   the push of a release tag passed, the watch of the deploy also holds
   its message to the lead and its note to the other leads until the job
   `Check the deploy` of the run ends, or until the tagged commit has the
-  status `riff/deploy-check` of this deploy. A status `failure` puts the
-  failed checks of the log in the message. A status `error`, and a job
-  that ended with no status, put the reason in the message. A run by
-  hand has no such job and waits for none. After 30 minutes from the
-  pass, the watch posts all the same, and the message says what it
-  waited for. Supersedes 01M6WBX2G1PX11D89HNBAZ6MCM in part: the wait of
-  30 minutes.
+  status `riff/deploy-check` of this deploy. A run by hand has no such
+  job and waits for none. After 30 minutes from the pass, the watch
+  posts all the same, and the message says what it waited for.
+  Supersedes 01M6WBX2G1PX11D89HNBAZ6MCM in part: the wait of 30
+  minutes.
 - **01M77BT4XB4T8MQVCY7MK0B843** `riff release check vX.Y.Z` refuses
   while the job `Check the deploy` of the CI run of the tag did not end
   and the tagged commit has no status `riff/deploy-check` of this
@@ -9653,6 +9651,33 @@ of this part when they merge.
   no such job, and a run that ended with no such job counts as ended.
   Supersedes 01M76SSFTGW41RHHV445ZM5RHY in part: a check before the end
   of the job.
+- **01M8JZYKXTNKKKFW1SWXGS508Z** When the job `Deploy` of a CI run
+  passed, the watch of the deploy runs the checks of `riff release check
+  vX.Y.Z` by itself, with the same code, when its message to the lead
+  goes. It writes the result on the release issue. When each check
+  passes, it closes the release issue and resumes the whole riff as the
+  person of its host. The message to the lead holds the result, each
+  check and the next step. When the job `Check the deploy` did not end
+  after 30 minutes, the watch runs no check, and the message names `riff
+  release check vX.Y.Z`. The line `next:` of `riff release approve` says
+  that riff runs the checks. Supersedes 01M6WBX2G1PX11D89HNBAZ6MCM and
+  01M77BT0489T9R084WEFHPMCR5 in part: the next step, and the checks of
+  the log in the message.
+- **01M8JZYM0RT67TXA29YSV9X9ZN** When a check of the watch of a deploy
+  fails or cannot run, the riff stays paused, and each admin gets one
+  line of riff-bot in `riff chat`, with the tag, the result and the
+  release issue (the fact `release_check_failed`). After the checks of
+  the watch, each other lead gets the note of their result, as after
+  `riff release check`, in the place of the note of the pass of the
+  deploy. Supersedes 01M5SNV75DRFHR26BT2M8243VV in part: the note of the
+  pass of the deploy.
+- **01M8JZYM3JG80CWM07AQVMA1S8** The comment of `riff release check
+  vX.Y.Z` on the release issue names the CI run of the deploy. A check
+  whose result of the same CI run is the last check on the release issue
+  already writes no comment, closes no closed issue, resumes nothing and
+  tells no other lead: it says that it changed nothing. A pass still
+  closes a release issue that is open. This adds to
+  01M58KMM5ZPAQ289S2YJVQ5WW6.
 
 ### The real-session test
 
@@ -10426,13 +10451,12 @@ that builds it merges.
   `release` under the state of the riff. The line names the tag and the
   step: `vX.Y.Z: the deploy waits for a person (riff release approve
   vX.Y.Z)`, `vX.Y.Z: the deploy runs; the riff is paused`, `vX.Y.Z: the
-  deploy passed; it waits for the check of the lead of OWNER/REPO`,
-  `vX.Y.Z: the deploy failed; it waits for the check of the lead of
-  OWNER/REPO`, or `vX.Y.Z: the check failed: an admin resumes or rolls
-  back`. After a resume, a failed check gives `vX.Y.Z: the check failed:
-  the lead of OWNER/REPO fixes forward or rolls back`, and a passed
-  deploy or a failed deploy gives no line. The line comes from the facts
-  of the hosts in `who` and from the pause of the riff.
+  deploy failed; it waits for the check of the lead of OWNER/REPO`, or
+  `vX.Y.Z: the check failed: an admin resumes or rolls back`. After a
+  resume, a failed check gives `vX.Y.Z: the check failed: the lead of
+  OWNER/REPO fixes forward or rolls back`, and a passed deploy or a
+  failed deploy gives no line. The line comes from the facts of the
+  hosts in `who` and from the pause of the riff.
 - **01M6XZ2TCBVN69GTJYV9X8GBW5** In the Waves tab, `a` on an item with
   the label `question` asks `y` or `n` in the note line, and calls the
   code of `riff questions --answered`. The label comes from the last
@@ -10685,6 +10709,11 @@ that builds it merges.
   a row with no label `question` asks nothing. The note line says that
   nothing changed, as `#1739 of o/r has no label question. Nothing
   changed.` for the issue 1739 of o/r.
+- **01M8JZYM6FGGP7B80EEJH7R7S4** The line of a release whose job
+  `Deploy` passed, while the riff is paused, is `vX.Y.Z: the deploy
+  passed; it waits for the checks after the deploy`: riff runs them by
+  itself. Supersedes 01M6XTS1GCW7PTWSMM1HKQTHSN in part: the line of a
+  passed deploy.
 
 ## The notes of the lead
 
