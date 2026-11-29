@@ -571,6 +571,11 @@ mod tests {
                 run: 9,
                 reminder: true,
             },
+            BotFact::ReleaseCheckFailed {
+                tag: text("v3.3.0"),
+                issue: 7,
+                unknown: true,
+            },
             BotFact::LeadStarted,
             BotFact::LeadWaits,
             BotFact::LeadNoMain,

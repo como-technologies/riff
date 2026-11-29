@@ -852,7 +852,7 @@ fn by_project<'a>(
 /// let plain = anstream::adapter::strip_str(&text).to_string();
 /// assert!(
 ///     plain.starts_with(
-///         "riff     paused\nrelease  v3.3.0: the deploy passed; it waits for the check of the lead of o/r\n"
+///         "riff     paused\nrelease  v3.3.0: the deploy passed; it waits for the checks after the deploy\n"
 ///     ),
 ///     "{plain}"
 /// );

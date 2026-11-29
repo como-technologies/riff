@@ -2132,11 +2132,18 @@ async fn leave_with_host_stops_serving_and_removes_the_clone_that_the_daemon_mad
 /// `dir/check`, `running` or a conclusion; with no file, it ended as the
 /// job `Deploy`. The status `riff/deploy-check` of the tag is the file
 /// `dir/status` (see [`deploy_status`]), or none. The list of the release
-/// issues is the file `dir/issues`, or empty. Every other call answers
-/// with an empty list. Gives the variables for a host. An empty `state` is
-/// a run that failed, so a test changes the files with
+/// issues is the file `dir/issues`, or empty. The open wave is `Wave 41`,
+/// a new issue is #7, the body of each comment goes to the file
+/// `dir/comments`, and each close to the file `dir/closed`. Every other
+/// call answers with an empty list. Gives the variables for a host. An
+/// empty `state` is a run that failed, so a test changes the files with
 /// [`isolated::write_whole`] (01M779MKDQFY6982B7D533G8K2).
 fn fake_deploy(dir: &Path) -> Vec<(String, String)> {
+    fake_deploy_of(dir, TAG)
+}
+
+/// [`fake_deploy`] of the tag `tag`.
+fn fake_deploy_of(dir: &Path, tag: &str) -> Vec<(String, String)> {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let url = "https://github.com/o/r/actions/runs/9";
@@ -2155,17 +2162,23 @@ fn fake_deploy(dir: &Path) -> Vec<(String, String)> {
          esac\n\
          case \"$*\" in\n\
          'run list'*)\n\
-           printf '[{{\"databaseId\":9,\"headBranch\":\"{TAG}\",\"headSha\":\"abc\",\"url\":\"{url}\",\"displayTitle\":\"Release\",\"status\":\"%s\",\"conclusion\":\"%s\"}}]\\n' \"$status\" \"$ended\" ;;\n\
+           printf '[{{\"databaseId\":9,\"headBranch\":\"{tag}\",\"headSha\":\"abc\",\"url\":\"{url}\",\"displayTitle\":\"Release\",\"status\":\"%s\",\"conclusion\":\"%s\"}}]\\n' \"$status\" \"$ended\" ;;\n\
          'run view 9 --json jobs')\n\
            printf '{{\"jobs\":[{{\"name\":\"Deploy\",\"status\":\"%s\",\"conclusion\":\"%s\",\"startedAt\":\"\"}},{{\"name\":\"Check the deploy\",\"status\":\"%s\",\"conclusion\":\"%s\"}}]}}\\n' \"$job\" \"$conclusion\" \"$checking\" \"$checked\" ;;\n\
-         'api repos/'*'/commits/{TAG}/status') cat {status} 2>/dev/null || echo '{{\"sha\":\"abc\",\"statuses\":[]}}' ;;\n\
+         'api repos/'*'/commits/{tag}/status') cat {status} 2>/dev/null || echo '{{\"sha\":\"abc\",\"statuses\":[]}}' ;;\n\
          'issue list'*) cat {issues} 2>/dev/null || echo '[]' ;;\n\
+         'api repos/'*'/milestones'*) echo '[{{\"number\":41,\"title\":\"Wave 41\",\"open_issues\":1,\"closed_issues\":0}}]' ;;\n\
+         'issue create'*) echo 'https://github.com/o/r/issues/7' ;;\n\
+         'issue comment'*) cat >> {comments} ;;\n\
+         'issue close'*) echo \"$*\" >> {closed} ;;\n\
          *) echo '[]' ;;\n\
          esac\n",
         state = dir.join("state").display(),
         check = dir.join("check").display(),
         status = dir.join("status").display(),
         issues = dir.join("issues").display(),
+        comments = dir.join("comments").display(),
+        closed = dir.join("closed").display(),
     );
     isolated::write_program(bin.join("gh"), body);
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
@@ -2178,9 +2191,14 @@ fn fake_deploy(dir: &Path) -> Vec<(String, String)> {
 /// old watch and adds none ([`riff::watches::Registered::Kept`]), so this
 /// tries again until it gets a new watch (01M77JVF8ZTX2MN30QVY4170XG).
 async fn watch_deploy(dir: &Path, repo: &str) {
+    watch_deploy_of(dir, repo, TAG).await;
+}
+
+/// [`watch_deploy`] of the tag `tag`.
+async fn watch_deploy_of(dir: &Path, repo: &str, tag: &str) {
     until("a new watch of the deploy", || async {
         let op = riff::watches::Op::Deploy {
-            tag: TAG.to_owned(),
+            tag: tag.to_owned(),
             stale: None,
         };
         let registered = riff::watches::Watches::new(dir)
@@ -2192,12 +2210,14 @@ async fn watch_deploy(dir: &Path, repo: &str) {
 }
 
 /// 01M5SNV75DRFHR26BT2M8243VV: the watch of the daemon gives the lead of
-/// another repository one note when the job `Deploy` waits, one when it
-/// passes and one when it fails, with a real riff-server. The lead of the
-/// release gets its own message, and none of the notes. The repository is
-/// a project, so riff-server takes the fact of the wait, and each admin
-/// gets one line of riff-bot (01M77F60MR8WZTMFJ5CF2295Q6). No call of the
-/// daemon fails.
+/// another repository one note when the job `Deploy` waits, one for the
+/// checks after a pass, and one when it fails, with a real riff-server. The
+/// lead of the release gets its own message, and none of the notes. The
+/// repository is a project, so riff-server takes the fact of the wait, and
+/// each admin gets one line of riff-bot (01M77F60MR8WZTMFJ5CF2295Q6). The
+/// shared riff runs no build of `TAG`, so a check after the pass fails, and
+/// each admin gets its line too (01M8JZYM0RT67TXA29YSV9X9ZN). No call of
+/// the daemon fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_watch_of_a_deploy_gives_the_other_lead_one_note_for_each_step() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2265,13 +2285,13 @@ async fn the_watch_of_a_deploy_gives_the_other_lead_one_note_for_each_step() {
     let waits = waits_line(&repo);
     r.bot_line(&waits).await;
 
-    // The job passes: one more note, and the watch goes.
+    // The job passes: the checks run, one more note, and the watch goes.
     isolated::write_whole(
         tmp.path().join("status"),
         deploy_status("success", LOG_PASSED),
     );
     isolated::write_whole(&state, "success");
-    until("the note of the pass", || async {
+    until("the note of the checks", || async {
         (heard().await.len() == 2).then_some(())
     })
     .await;
@@ -2279,9 +2299,11 @@ async fn the_watch_of_a_deploy_gives_the_other_lead_one_note_for_each_step() {
         heard().await,
         [
             expect(riff::hold::Step::Waits),
-            expect(riff::hold::Step::Deployed)
+            expect(riff::hold::Step::CheckFailed)
         ]
     );
+    let failed = check_failed_line(&repo);
+    r.bot_line(&failed).await;
     until("the message of the pass", || async {
         (!r.messages(&lead("passed")).await.is_empty()).then_some(())
     })
@@ -2299,14 +2321,18 @@ async fn the_watch_of_a_deploy_gives_the_other_lead_one_note_for_each_step() {
         heard().await,
         [
             expect(riff::hold::Step::Waits),
-            expect(riff::hold::Step::Deployed),
+            expect(riff::hold::Step::CheckFailed),
             expect(riff::hold::Step::DeployFailed)
         ],
         "one note for each step"
     );
     assert_eq!(r.messages(&lead("passed")).await.len(), 1);
     assert_eq!(r.messages(&lead("failed")).await.len(), 1);
-    assert_eq!(r.bot_lines().await, [waits], "one line of riff-bot");
+    assert_eq!(
+        r.bot_lines().await,
+        [waits, failed],
+        "one line of riff-bot for each"
+    );
     assert_eq!(r.a.failed_calls(&repo), Vec::<String>::new());
 }
 
@@ -2330,18 +2356,33 @@ fn waits_line(repo: &str) -> String {
     )
 }
 
+/// The line of riff-bot after the checks of the watch of the deploy of
+/// `TAG` of `repo` (01M8JZYM0RT67TXA29YSV9X9ZN): riff-server shows another
+/// build, so a check failed. It names each admin, brett and mike, and the
+/// release issue #7 of [`fake_deploy`].
+fn check_failed_line(repo: &str) -> String {
+    format!(
+        "@brett @mike riff release {TAG}: a check after its deploy failed, and the riff stays \
+         paused: https://github.com/{repo}/issues/7. mike gave this fact. The release issue names \
+         each check. An admin resumes with riff resume --riff, or the lead rolls back."
+    )
+}
+
 /// The description of the status `riff/deploy-check` when each check of
 /// the log passed.
 const LOG_PASSED: &str = "503 run: 0 s, 500: 0, token store: 0, old lease: no";
 
-/// 01M77BT0489T9R084WEFHPMCR5: with a real riff-server and a fake `gh`, the
-/// watch of a deploy that passed gives the lead the step of the check, and
-/// the other lead its note, only after the job Check the deploy set the
-/// status `riff/deploy-check`. A status `error`, and a job that failed with
-/// no status, wake the lead with the reason. The job `Deploy` never waits,
-/// so riff chat has no line of riff-bot, and no call of the daemon fails.
+/// 01M77BT0489T9R084WEFHPMCR5, 01M8JZYKXTNKKKFW1SWXGS508Z: with a real
+/// riff-server and a fake `gh`, the watch of a deploy that passed runs the
+/// checks after the deploy, and gives the lead the result and the other
+/// lead its note, only after the job Check the deploy set the status
+/// `riff/deploy-check`. A status `error`, and a job that failed with no
+/// status, put the reason in the checks of the log. The shared riff runs no
+/// build of `TAG`, so a check fails each time: the result is on the release
+/// issue, each admin gets a line of riff-bot each time, the riff stays
+/// paused, and no call of the daemon fails.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_watch_of_a_deploy_gives_the_step_of_the_check_only_after_the_job_check_the_deploy() {
+async fn the_watch_of_a_deploy_runs_the_checks_only_after_the_job_check_the_deploy() {
     let tmp = tempfile::tempdir().unwrap();
     let extra = fake_deploy(tmp.path());
     let r = riff_env(300, 300, &extra).await;
@@ -2364,23 +2405,24 @@ async fn the_watch_of_a_deploy_gives_the_step_of_the_check_only_after_the_job_ch
         }
     };
     let passed = format!("The deploy of {TAG} passed: https://github.com/o/r/actions/runs/9.");
-    // The messages of the pass, when the last one has `reason` and the
-    // step of the check.
+    // The messages of the checks, when the last one has `line`.
     let (riff, passed) = (&r, passed.as_str());
-    let told = |reason: String| async move {
-        let what = format!("the message of the pass: {reason}");
-        let step = format!("next: riff release check {TAG}");
+    let told = |line: String| async move {
+        let what = format!("the message of the checks: {line}");
         until(&what, || async {
             let found = riff.messages(passed).await;
             found
                 .last()
-                .is_some_and(|m| m.contains(&reason) && m.ends_with(&step))
+                .is_some_and(|m| {
+                    m.contains("riff ran the checks after the deploy, and a check failed.")
+                        && m.contains(&line)
+                })
                 .then_some(found.len())
         })
         .await
     };
 
-    // The job Deploy passed, and the job Check the deploy runs: no message.
+    // The job Deploy passed, and the job Check the deploy runs: no check.
     // The riff is paused since the approval.
     r.api(&r.lead)
         .set_riff(&r.lead, RiffState::Paused)
@@ -2399,17 +2441,30 @@ async fn the_watch_of_a_deploy_gives_the_step_of_the_check_only_after_the_job_ch
     tokio::time::sleep(Duration::from_millis(LOOK_MS * 10)).await;
     assert!(r.messages(passed).await.is_empty());
     assert!(heard().await.is_empty(), "the other lead hears no note yet");
+    assert!(!tmp.path().join("comments").exists(), "no check yet");
 
-    // The job sets the status: the lead gets the step, the other lead the
-    // note.
+    // The job sets the status: the checks run. The lead gets the result,
+    // the other lead the note, and each admin the line.
     set("status", &deploy_status("success", LOG_PASSED));
-    assert_eq!(told(String::new()).await, 1);
-    let deployed =
-        riff::text::release_note(riff::hold::Step::Deployed, TAG, &riff::hold::by(&repo));
-    until("the note of the pass", || async {
-        (heard().await == [deployed.clone()]).then_some(())
+    let log = "- no run of 503 longer than 20 s: passed\n".to_owned();
+    assert_eq!(told(log).await, 1);
+    let failed =
+        riff::text::release_note(riff::hold::Step::CheckFailed, TAG, &riff::hold::by(&repo));
+    until("the note of the checks", || async {
+        (heard().await == [failed.clone()]).then_some(())
     })
     .await;
+    let line = check_failed_line(&repo);
+    r.bot_line(&line).await;
+    let comments = std::fs::read_to_string(tmp.path().join("comments")).unwrap();
+    assert!(
+        comments.starts_with(&format!("riff release check {TAG}: failed\n")),
+        "{comments}"
+    );
+    assert!(
+        !tmp.path().join("closed").exists(),
+        "a failed check closes nothing"
+    );
 
     // A status error: the reason of the job.
     std::fs::remove_file(tmp.path().join("status")).unwrap();
@@ -2420,7 +2475,7 @@ async fn the_watch_of_a_deploy_gives_the_step_of_the_check_only_after_the_job_ch
     set("status", &deploy_status("error", why));
     set("check", "failure");
     let error = format!(
-        "The check of the log has no result: {}",
+        "riff could not check it: {}",
         riff::text::deploy_check_error(TAG, why)
     );
     assert_eq!(told(error).await, 2);
@@ -2433,11 +2488,105 @@ async fn the_watch_of_a_deploy_gives_the_step_of_the_check_only_after_the_job_ch
     assert_eq!(r.messages(passed).await.len(), 2);
     set("check", "cancelled");
     let none = format!(
-        "The check of the log has no result: {}.",
+        "riff could not check it: {}",
         riff::text::deploy_check_none("https://github.com/o/r/actions/runs/9", Some("cancelled"))
     );
     assert_eq!(told(none).await, 3);
-    assert!(r.bot_lines().await.is_empty(), "the job never waited");
+    until("a line of riff-bot for each check", || async {
+        (r.bot_lines().await.len() == 3).then_some(())
+    })
+    .await;
+    assert_eq!(r.bot_lines().await, [line.clone(), line.clone(), line]);
+    assert_eq!(
+        r.api(&r.lead).riff(&r.lead).await.unwrap(),
+        RiffState::Paused
+    );
+    assert_eq!(r.a.failed_calls(&repo), Vec::<String>::new());
+}
+
+/// 01M8JZYKXTNKKKFW1SWXGS508Z: with a real riff-server and a fake `gh`, the
+/// watch of a deploy that passed runs the checks after the deploy by itself
+/// once the job Check the deploy ended. The shared riff and each host run
+/// the release, so each check passes: riff writes the result on the release
+/// issue, closes it, and resumes the riff as the person. The lead gets one
+/// message with each check, the other lead the note of the pass, and no
+/// admin a line. No call of the daemon fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_watch_of_a_deploy_that_passed_runs_the_checks_and_resumes_the_riff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let extra = fake_deploy_of(tmp.path(), &tag);
+    let r = riff_env(300, 300, &extra).await;
+    // The watch fetches the main clone: it needs an origin.
+    add_origin(&r.main, tmp.path());
+    let other: SessionUri = "riff://bob@b/n8behavior/sens-o-matic?session=b1"
+        .parse()
+        .unwrap();
+    r.api(&other).register(&other).await.unwrap();
+    crate::common::name_lead(&r.server.api("bob", None), &other).await;
+    let heard = || async {
+        let api = r.api(&other);
+        match api.read(&other, &riff::hold::thread(), true).await {
+            Ok(read) => read.into_iter().map(|m| m.message.body).collect(),
+            Err(_) => Vec::<String>::new(),
+        }
+    };
+    let repo = r.lead.place().repo_text();
+    let dir = r.host("a").dir();
+    let set = |name: &str, text: &str| isolated::write_whole(tmp.path().join(name), text);
+    let lead = r.api(&r.lead);
+
+    // A person approved: the riff is paused, and the job Deploy passed. The
+    // job Check the deploy runs: no check yet.
+    lead.set_riff(&r.lead, RiffState::Paused).await.unwrap();
+    set("state", "success");
+    set("check", "running");
+    watch_deploy_of(&dir, &repo, &tag).await;
+    let passed = format!("The deploy of {tag} passed: https://github.com/o/r/actions/runs/9.");
+    tokio::time::sleep(Duration::from_millis(LOOK_MS * 10)).await;
+    assert!(r.messages(&passed).await.is_empty());
+    assert!(!tmp.path().join("comments").exists(), "no check yet");
+    assert_eq!(lead.riff(&r.lead).await.unwrap(), RiffState::Paused);
+
+    // The job ends with the status of the log: the checks run.
+    set("status", &deploy_status("success", LOG_PASSED));
+    set("check", "success");
+    let told = until("the message of the checks", || async {
+        let found = r.messages(&passed).await;
+        (!found.is_empty()).then_some(found)
+    })
+    .await;
+    assert!(
+        told[0].contains(
+            "riff ran the checks after the deploy, and each passed. riff closed the release \
+             issue #7, and resumed the riff."
+        ),
+        "{told:?}"
+    );
+    for check in [
+        "- riff server shows the build: passed\n",
+        "- riff-server reads the keys of the GitHub Apps: passed\n",
+        "- no old instance takes the lease: passed\n",
+        "- each host takes the build: passed\n",
+    ] {
+        assert!(told[0].contains(check), "{check}: {told:?}");
+    }
+    assert_eq!(lead.riff(&r.lead).await.unwrap(), RiffState::Running);
+    let comments = std::fs::read_to_string(tmp.path().join("comments")).unwrap();
+    assert!(
+        comments.starts_with(&format!("riff release check {tag}: passed\n")),
+        "{comments}"
+    );
+    let closed = std::fs::read_to_string(tmp.path().join("closed")).unwrap();
+    assert_eq!(closed, "issue close 7\n");
+    let checked = riff::text::release_note(riff::hold::Step::Checked, &tag, &riff::hold::by(&repo));
+    until("the note of the checks", || async {
+        (heard().await == [checked.clone()]).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(LOOK_MS * 10)).await;
+    assert_eq!(r.messages(&passed).await.len(), 1, "one message");
+    assert!(r.bot_lines().await.is_empty(), "no line to the admins");
     assert_eq!(r.a.failed_calls(&repo), Vec::<String>::new());
 }
 
@@ -2493,11 +2642,13 @@ async fn riff_who_says_the_state_of_an_open_release_at_each_step() {
     set("state", "running");
     shows(Some(format!("{TAG}: the deploy runs; the riff is paused"))).await;
 
-    // The job passes: the watch of the check takes the place of the watch
-    // of the deploy.
+    // The job passes: the watch runs the checks after the deploy, and the
+    // watch of the check takes the place of the watch of the deploy. The
+    // shared riff runs no build of `TAG`: a check fails
+    // (01M8JZYKXTNKKKFW1SWXGS508Z).
     set("state", "success");
     shows(Some(format!(
-        "{TAG}: the deploy passed; it waits for the check of the lead of {repo}"
+        "{TAG}: the deploy passed; it waits for the checks after the deploy"
     )))
     .await;
     until("the watch of the check", || async {
@@ -2528,7 +2679,12 @@ async fn riff_who_says_the_state_of_an_open_release_at_each_step() {
         .then_some(())
     })
     .await;
-    assert_eq!(r.bot_lines().await, [waits], "one line of riff-bot");
+    let failed = check_failed_line(&repo);
+    assert_eq!(
+        r.bot_lines().await,
+        [waits, failed],
+        "one line of riff-bot for each"
+    );
     assert_eq!(r.a.failed_calls(&repo), Vec::<String>::new());
 }
 

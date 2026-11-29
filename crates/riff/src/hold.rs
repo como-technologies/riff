@@ -80,12 +80,13 @@ pub enum Step {
     Deployed,
     /// The job `Deploy` failed.
     DeployFailed,
-    /// `riff release check` passed.
+    /// The checks after the deploy passed: of `riff release check`, or of
+    /// the watch of the deploy (01M8JZYM0RT67TXA29YSV9X9ZN).
     Checked,
-    /// `riff release check` found a failed check.
+    /// The checks after the deploy found a failed check.
     CheckFailed,
-    /// `riff release check` found no failed check, and one or more checks
-    /// could not run.
+    /// The checks after the deploy found no failed check, and one or more
+    /// checks could not run.
     CheckUnknown,
     /// `riff release check` found that the deploy had failed.
     NotDeployed,

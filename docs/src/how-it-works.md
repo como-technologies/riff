@@ -1135,11 +1135,11 @@ release  v3.3.0: the real-session test passed; it waits for the cut of the lead 
 release  v3.3.0: the CI run of the tag builds
 release  v3.3.0: the deploy waits for a person (riff release approve v3.3.0)
 release  v3.3.0: the deploy runs; the riff is paused
-release  v3.3.0: the deploy passed; it waits for the check of the lead of como-technologies/riff
+release  v3.3.0: the deploy passed; it waits for the checks after the deploy
 ```
 
-After a passed check, the line goes. A failed step has a line too, with
-who acts next.
+After the deploy, riff runs the checks by itself. After a passed check,
+the line goes. A failed step has a line too, with who acts next.
 
 Before the release issue, the same line tells you when the release is
 ready. When each item of the current wave is closed, the line says that

@@ -1129,10 +1129,7 @@ mod tests {
             (
                 Some(ReleaseStep::Passed),
                 true,
-                &[
-                    " v3.3.0: the deploy passed; it waits for the check of the lead of",
-                    " como-technologies/riff",
-                ],
+                &[" v3.3.0: the deploy passed; it waits for the checks after the deploy"],
             ),
             (
                 Some(ReleaseStep::CheckFailed),

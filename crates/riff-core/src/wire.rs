@@ -1270,6 +1270,27 @@ pub enum BotFact {
         run: u64,
         reminder: bool,
     },
+    /// The watch of the deploy of the version `tag` ran the checks after
+    /// the deploy, and a check failed, or with `unknown` no check failed
+    /// and one or more could not run. The result is on the release issue
+    /// `issue`, and the riff stays paused.
+    ///
+    /// ```
+    /// use riff_core::wire::BotFact;
+    ///
+    /// let failed = BotFact::ReleaseCheckFailed { tag: "v3.3.0".into(), issue: 7, unknown: false };
+    /// assert_eq!(
+    ///     serde_json::to_string(&failed)?,
+    ///     r#"{"fact":"release_check_failed","tag":"v3.3.0","issue":7}"#
+    /// );
+    /// # Ok::<(), serde_json::Error>(())
+    /// ```
+    ReleaseCheckFailed {
+        tag: String,
+        issue: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unknown: bool,
+    },
     /// The daemon started the lead again on the new riff.
     LeadStarted,
     /// The daemon cannot start the lead again on the new riff now. The

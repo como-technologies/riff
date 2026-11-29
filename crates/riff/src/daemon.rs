@@ -4321,6 +4321,7 @@ impl<R: Runtime + 'static> Daemon<R> {
             auto: (self.auto)(),
             leads,
             hosts: BTreeMap::new(),
+            served: None,
         }
     }
 

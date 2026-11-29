@@ -1018,8 +1018,13 @@ async fn approve_shows_the_run_asks_and_approves_with_a_comment() {
     // The pause comes first, and only for the deploy
     // (01M58KMM3NFGJRW4CCV50KJQB2).
     assert!(shown.contains("The riff is paused now."), "{shown}");
+    // 01M8JZYKXTNKKKFW1SWXGS508Z: riff runs the checks after the deploy by
+    // itself.
     assert!(
-        shown.ends_with("next: the lead runs riff release check v3.3.0 after the deploy\n"),
+        shown.ends_with(&format!(
+            "{}\n",
+            riff::text::release_approved_next("v3.3.0")
+        )),
         "{shown}"
     );
     assert!(
@@ -1347,6 +1352,55 @@ async fn check_passes_closes_the_release_issue_and_resumes_the_riff() {
         "{log}"
     );
     assert!(log.contains("gh issue close 7"), "{log}");
+    assert!(
+        log.contains(
+            "The CI run of the deploy: https://github.com/como-technologies/riff/actions/runs/9\n"
+        ),
+        "{log}"
+    );
+}
+
+/// 01M8JZYM3JG80CWM07AQVMA1S8: a `riff release check` by hand after the
+/// check of the watch of the deploy, with the same result of the same CI
+/// run, changes nothing: no comment, no close, and no resume.
+#[tokio::test]
+async fn a_second_check_with_the_same_result_changes_nothing() {
+    let machine = Machine::new().await;
+    let tag = this_tag();
+    let cases = format!("{}\n{}", log_passed(&tag), deployed(&tag, "success"));
+    machine.fake_gh(&cases);
+    let lead = [("RIFF_SESSION", "s1")];
+    machine.name_lead(&lead).await;
+    machine.ok(&lead, &["pause", "--riff"]).await;
+    machine.ok(&lead, &["release", "check", &tag]).await;
+    let log = machine.log();
+    let body = log
+        .split("gh issue comment 7 --body-file -\n")
+        .nth(1)
+        .and_then(|rest| rest.split("gh issue close 7").next())
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(!body.contains('\''), "{body}");
+
+    // The release issue holds the result now, and is closed. An admin
+    // paused the riff again.
+    let issue = serde_json::json!([{
+        "number": 7,
+        "title": format!("Release {tag}"),
+        "state": "CLOSED",
+        "comments": [{"body": body}],
+    }]);
+    machine.fake_gh(&format!(
+        "'issue list'*) printf '%s\\n' '{issue}' ;;\n{cases}"
+    ));
+    std::fs::remove_file(machine.bin().join("gh.log")).unwrap();
+    machine.ok(&lead, &["pause", "--riff"]).await;
+    let out = machine.ok(&lead, &["release", "check", &tag]).await;
+    assert!(out.contains(&riff::text::release_check_same(7)), "{out}");
+    assert!(!out.contains("The riff is running now."), "{out}");
+    let log = machine.log();
+    for write in ["issue comment", "issue close", "issue create"] {
+        assert!(!log.contains(write), "{write}: {log}");
+    }
 }
 
 /// 01M76SSFTGW41RHHV445ZM5RHY: `riff release check` takes the four checks
@@ -2148,6 +2202,13 @@ fn the_book_shows_the_release_cycle_with_its_gates_and_a_how_to_for_each_command
         "participant C as the job Check the deploy (riff-check)",
         "`riff release\ncheck` runs no `gcloud`",
         "riff names the CI run and the time when the job ends",
+        // 01M8JZYKXTNKKKFW1SWXGS508Z, 01M8JZYM0RT67TXA29YSV9X9ZN: riff
+        // runs the checks after the deploy by itself, and tells the lead and
+        // each admin.
+        "riff runs the checks after the deploy by itself",
+        "| Checks after the deploy |",
+        "each admin gets one line in riff chat",
+        "has this result of this deploy already: riff changed nothing.",
         // 01M77BT0489T9R084WEFHPMCR5, 01M77BT4XB4T8MQVCY7MK0B843: when the
         // lead gets the step of the check, and a check that comes too early.
         "waits until the job sets the status `riff/deploy-check` of the tag, or",
@@ -2186,7 +2247,7 @@ fn the_book_shows_the_release_cycle_with_its_gates_and_a_how_to_for_each_command
             &cycle,
         ),
         (
-            "#### Check the release after the deploy",
+            "#### Run the checks after a deploy by hand",
             "riff release check v3.3.0",
             &cycle,
         ),
@@ -2267,6 +2328,17 @@ fn the_book_shows_the_release_cycle_with_its_gates_and_a_how_to_for_each_command
             "riff release approve v3.3.0",
             &make,
         ),
+        // 01M8JZYKXTNKKKFW1SWXGS508Z: what the person sees after the approve.
+        (
+            "#### See what comes after the approve",
+            "riff resume --riff",
+            &approve,
+        ),
+        (
+            "#### See what comes after the approve",
+            "riff who",
+            &approve,
+        ),
         (
             "#### Run a failed deploy again",
             "riff release retry v3.3.0",
@@ -2315,6 +2387,20 @@ fn the_book_shows_the_release_cycle_with_its_gates_and_a_how_to_for_each_command
         .collect();
     assert!(commands.len() >= 9, "{commands:?}");
     book::each_is_real(&commands);
+    // 01M8JZYKXTNKKKFW1SWXGS508Z, 01M8JZYM3JG80CWM07AQVMA1S8: the book shows
+    // the words of riff after the approve, after the checks of the watch,
+    // and after a second check.
+    assert!(
+        approve.contains(&riff::text::release_approved_next("v3.3.0")),
+        "{approve}"
+    );
+    let run = "https://github.com/como-technologies/riff/actions/runs/9";
+    for words in [
+        riff::text::deploy_checked("v3.3.0", run, 7),
+        riff::text::release_check_same(7),
+    ] {
+        assert!(cycle.contains(&words), "{words}");
+    }
     // The hold with a reason has quotes: it is real when its first words are.
     let hold = section(&cycle, "#### Hold a release");
     assert!(

@@ -24,9 +24,9 @@
 //! |---|---|---|
 //! | `riff release cut` | [`Op::Pull`] | the pull request of the next version merges or closes; a failed Gate gets a message, and the watch stays (01M76SBPGH2218K3ED569T051D) |
 //! | `riff release test --host HOST` | [`Op::Test`] | the real-session test passes or fails |
-//! | `riff release cut`, `approve`, `retry`, `rollback` | [`Op::Deploy`] | the job `Deploy` of the tag fails, or it passes and the job `Check the deploy` sets its status or ends (see "A deploy" below) |
+//! | `riff release cut`, `approve`, `retry`, `rollback` | [`Op::Deploy`] | the job `Deploy` of the tag fails, or it passes and the job `Check the deploy` sets its status or ends: then the watch runs the checks after the deploy (see "A deploy" and "The checks of the watch" below) |
 //! | `riff host join` | [`Op::Wave`] | never: it posts each time the last open item of the current wave closes |
-//! | the end of the watch of a deploy | [`Op::Check`] | the check of the lead ends the release, or another deploy follows (see "The check" below) |
+//! | the end of the watch of a deploy | [`Op::Check`] | a check ends the release, or another deploy follows (see "The check" below) |
 //!
 //! The same watch is one watch: a second command that registers the watch
 //! of the same operation registers nothing new ([`Registered::Kept`]).
@@ -131,43 +131,42 @@
 //!     Waits --> Failed: a job failed
 //!     Passed --> Passed: a daemon or the lead runs an old riff, up to 30 minutes
 //!     Passed --> Passed: the job Check the deploy runs, up to 30 minutes
-//!     Passed --> Check: the new riff, and the status riff/deploy-check or the end of the job: message to the lead: next: riff release check
+//!     Passed --> Check: the new riff, and the status riff/deploy-check or the end of the job: the checks of the watch, the result to the lead
+//!     Passed --> Check: 30 minutes, and the job did not end: message to the lead: next: riff release check
 //!     Failed --> Check: message to the lead: the jobs, next: riff release retry
 //!     Check --> [*]: the watch of the check (see "The check" below)
 //! ```
 //!
-//! At "Passed" the message waits for the new riff
-//! (01M6WBX2G1PX11D89HNBAZ6MCM): the lead runs `riff release check` in
-//! its container, and an old riff there cannot read each answer of a new
+//! At "Passed" the checks and the message wait for the new riff
+//! (01M6WBX2G1PX11D89HNBAZ6MCM): the lead runs its next step in its
+//! container, and an old riff there cannot read each answer of a new
 //! daemon. The daemon gives each look its own facts ([`Riffs`]): its
 //! version, whether `riff update` replaced its binary, `update.auto`, and
-//! whether each of its leads runs an old riff. The message goes when the
+//! whether each of its leads runs an old riff. The checks run when the
 //! daemon runs the release, or a newer riff, and the lead of the
 //! repository on this host runs the riff of the daemon
 //! ([`Riffs::waits_for`]). A host with `update.auto` off does not wait for
 //! its daemon, and a host with no lead of the repository does not wait for
 //! a lead.
 //!
-//! The message also waits for the daemon of each other host of the riff
-//! with `update.auto` on (01M6WFNDS76NESPXHMQPGHHQSS): `riff release
-//! check` reads the build of each host. Each daemon sends its build and
-//! its `update.auto` in its facts ([`riff_client::daemons::Facts`]), and
-//! the look reads them from `who` ([`Lookout::hosts`],
-//! [`Riffs::hosts_of`]).
+//! The checks also wait for the daemon of each other host of the riff
+//! with `update.auto` on (01M6WFNDS76NESPXHMQPGHHQSS): the check "each
+//! host takes the build" reads the build of each host. Each daemon sends
+//! its build and its `update.auto` in its facts
+//! ([`riff_client::daemons::Facts`]), and the look reads them from `who`
+//! ([`Lookout::hosts`], [`Riffs::hosts_of`]).
 //!
-//! The message also waits for the CI job `Check the deploy`
+//! The checks also wait for the CI job `Check the deploy`
 //! (01M77BT0489T9R084WEFHPMCR5): `riff release check` takes the four
 //! checks of the Cloud Run log from the status `riff/deploy-check` that
 //! the job sets, about 6 minutes after the end of the job `Deploy`
-//! ([`cycle::check_waits`]). The message goes when the tag has the status
+//! ([`cycle::check_waits`]). The checks run when the tag has the status
 //! of this deploy, or when the job ended. Only then the look reads the
-//! status, with one call of `gh`. A status `failure` puts the failed
-//! checks in the message, and a status `error`, or a job that ended with
-//! no status, the reason ([`cycle::check_none`],
-//! [`crate::text::deploy_check_found`]). A run by hand, as of a rollback,
-//! has no such job. After [`DEPLOY_SETTLE`] the message goes all the same,
-//! and says what it waited for, for example the host that still runs an
-//! old riff, or the job that did not end.
+//! status, with one call of `gh`. A run by hand, as of a rollback, has no
+//! such job. After [`DEPLOY_SETTLE`] the checks run all the same, and the
+//! message says what it waited for, for example the host that still runs
+//! an old riff. A job that did not end then gets no check of the watch:
+//! the message names the job, and `riff release check` as the next step.
 //!
 //! ```mermaid
 //! sequenceDiagram
@@ -176,14 +175,15 @@
 //!     participant O as riff daemon (each other host)
 //!     participant C as the job Check the deploy
 //!     participant L as the lead (its container)
-//!     Note over W: the job Deploy passed: the message waits
+//!     Note over W: the job Deploy passed: the checks wait
 //!     D->>D: riff update, then a new start on the release
 //!     O->>O: riff update, then a new start on the release
 //!     O->>W: its facts in who: the build of the release
 //!     L->>D: the end of a turn (the Stop hook)
 //!     D->>L: a new container on the release
 //!     C->>W: the status riff/deploy-check of the tag, or the end of the job
-//!     W->>L: the deploy passed, your container runs the release. next: riff release check
+//!     W->>W: the checks of riff release check
+//!     W->>L: the result of each check, and the next step
 //! ```
 //!
 //! At "Waits" the lead gets one message, and each admin gets the line of
@@ -198,13 +198,51 @@
 //! each other lead of the riff ([`Post::Leads`], [`crate::hold`],
 //! 01M5SNV75DRFHR26BT2M8243VV): the lead of the release has the message
 //! above, and the other leads have the note, with what comes next for
-//! them. The note comes after the message and the line to the admins, so
-//! a post that fails leaves the message to the lead as the first fact.
+//! them. After the checks of the watch, the note is the note of their
+//! result, as after `riff release check` (01M8JZYM0RT67TXA29YSV9X9ZN).
+//! The note comes after the message and the line to the admins, so a post
+//! that fails leaves the message to the lead as the first fact.
+//!
+//! # The checks of the watch
+//!
+//! The watch runs the checks after the deploy by itself, with the code of
+//! `riff release check` ([`cycle::check`], 01M8JZYKXTNKKKFW1SWXGS508Z). The
+//! check needs the facts of the shared riff: the build of riff-server, the
+//! builds of the hosts in `who`, and the read of the keys of the GitHub
+//! Apps ([`Lookout::served`]). The look asks riff-server for them only
+//! while a watch of the repository saw the job `Deploy` run or pass
+//! ([`Riffs::served`]).
+//!
+//! ```mermaid
+//! flowchart TD
+//!     P["the job Deploy passed,<br/>the waits above ended"] --> K["riff release check:<br/>the result on the release issue"]
+//!     K --> R{"each check passed?"}
+//!     R -- yes --> C["riff closes the release issue,<br/>and resumes the riff as the person"]
+//!     C --> M["one message to the lead:<br/>the result, each check, next: riff wave end N"]
+//!     R -- no --> S["the riff stays paused"]
+//!     S --> F["one message to the lead:<br/>the result, each check, next: fix forward or roll back"]
+//!     F --> A["one line of riff-bot to each admin"]
+//!     M --> N["the note of the result to each other lead"]
+//!     A --> N
+//!     N --> W["the watch of the check takes its place"]
+//! ```
+//!
+//! The resume comes before the message, so the message says whether it
+//! passed ([`Post::Resume`]). riff-server refuses it for a person who is
+//! no admin, and with the policy `required` of the proof of presence: then
+//! the message names `riff resume --riff` for an admin. A message that
+//! does not go out stays for the next look, and that look checks again.
+//! A second check of the same CI run with the same result changes nothing
+//! on the release issue (01M8JZYM3JG80CWM07AQVMA1S8), so the lead still
+//! gets one message, and the release issue one result. So does a `riff
+//! release check` by hand after the check of the watch. The watch of the
+//! check counts the comments from before the check, so the result of the
+//! check of the watch gives its step.
 //!
 //! # The check
 //!
 //! With its message of the end of the deploy, the watch of the deploy goes,
-//! and the watch of the check of the lead takes its place in the same write
+//! and the watch of the check takes its place in the same write
 //! ([`Outcome::then`], [`Op::Check`], 01M6XTS7RGXB30MFM6DZ7PVZ75). The watch
 //! of the check posts nothing and fetches nothing: each look reads the
 //! releases and the release issue with `gh`. It gives the step of the release
@@ -218,7 +256,7 @@
 //! ```mermaid
 //! stateDiagram-v2
 //!     [*] --> Waits: the job Deploy passed or failed
-//!     Waits --> Failed: riff release check v3.3.0 failed
+//!     Waits --> Failed: a check of v3.3.0 failed: of the watch, or riff release check
 //!     Failed --> Failed: an admin resumes, or the lead fixes
 //!     Waits --> [*]: a passed check, the check of a failed deploy, a closed issue
 //!     Failed --> [*]: a passed check, a rollback, a newer release
@@ -231,7 +269,7 @@
 //! | [`Op::Deploy`], the job waits for `production` | [`ReleaseStep::Waits`] |
 //! | [`Op::Deploy`], the job runs | [`ReleaseStep::Runs`] |
 //! | [`Op::Deploy`], the job passed, the message waits for the new riff or for the job `Check the deploy` | [`ReleaseStep::Passed`] |
-//! | [`Op::Check`] after a pass | [`ReleaseStep::Passed`] |
+//! | [`Op::Check`] after a pass, the checks did not all run | [`ReleaseStep::Passed`] |
 //! | [`Op::Check`] after a failure | [`ReleaseStep::DeployFailed`] |
 //! | [`Op::Check`], the last check failed | [`ReleaseStep::CheckFailed`] |
 //! | [`Op::Wave`], the state `built` | [`ReleaseStep::Merged`], [`ReleaseStep::TestRuns`] or [`ReleaseStep::TestFailed`] |
@@ -257,7 +295,7 @@ use riff_core::build::Semver;
 use riff_core::wire::{BotFact, Kind};
 use serde::{Deserialize, Serialize};
 
-use crate::cycle::{self, DeployState, Forge, State, TestState};
+use crate::cycle::{self, Checked, DeployState, Forge, State, TestState};
 use crate::daemon::remote;
 use crate::hold::{self, Step};
 use crate::pr::Gate;
@@ -349,6 +387,11 @@ pub struct Riffs {
     /// `update.auto` on, by `USER@HOST` ([`Riffs::hosts_of`],
     /// 01M6WFNDS76NESPXHMQPGHHQSS).
     pub hosts: BTreeMap<String, Semver>,
+    /// The facts of the shared riff for the checks after the deploy
+    /// ([`Lookout::served`], 01M8JZYKXTNKKKFW1SWXGS508Z). The look reads
+    /// them only for a repository with the watch of a deploy whose job
+    /// `Deploy` ran or passed at the look before.
+    pub served: Option<cycle::Served>,
 }
 
 impl Riffs {
@@ -407,6 +450,7 @@ impl Riffs {
     ///     auto: true,
     ///     leads: BTreeMap::from([("o/r".to_owned(), false)]),
     ///     hosts: BTreeMap::new(),
+    ///     served: None,
     /// };
     /// assert_eq!(riffs.waits_for("o/r", "v4.11.0"), None);
     /// // A rollback to an older release waits for no daemon.
@@ -803,15 +847,21 @@ pub enum Post {
     /// that the watch saw ([`crate::hold::tell_leads`],
     /// 01M5SNV75DRFHR26BT2M8243VV).
     Leads(String),
-    /// A line of riff-bot to each admin in `riff chat`: the deploy of `tag`
-    /// waits for the approval ([`BotFact::ReleaseWaits`]).
-    Admins {
-        /// The tag of the release.
-        tag: String,
-        /// The ID of the CI run.
-        run: u64,
-        /// True for a reminder.
-        reminder: bool,
+    /// A line of riff-bot to each admin in `riff chat`: the deploy waits
+    /// for the approval ([`BotFact::ReleaseWaits`]), or a check after the
+    /// deploy did not pass ([`BotFact::ReleaseCheckFailed`],
+    /// 01M8JZYM0RT67TXA29YSV9X9ZN).
+    Admins(BotFact),
+    /// The message to the lead after the checks after a deploy that each
+    /// passed (01M8JZYKXTNKKKFW1SWXGS508Z). riff resumes the whole riff
+    /// first, as the person ([`Lookout::resume`]). The message is `head`,
+    /// the result of the resume ([`crate::text::watch_resumed`]), then
+    /// `tail`. It wakes the lead as [`Post::Lead`] does.
+    Resume {
+        /// The text before the result of the resume.
+        head: String,
+        /// The text after it.
+        tail: String,
     },
 }
 
@@ -852,6 +902,19 @@ pub trait Lookout: Send + Sync {
     /// with `update.auto` on, from `who` as the person ([`Riffs::hosts_of`],
     /// 01M6WFNDS76NESPXHMQPGHHQSS).
     fn hosts<'a>(&'a self, wave: &'a Wave) -> BoxFuture<'a, Result<BTreeMap<String, Semver>>>;
+
+    /// The facts of the shared riff of `wave` for the checks after a
+    /// deploy, as the person: the build of riff-server, the build of the
+    /// daemon of each host, and the read of the keys of the GitHub Apps
+    /// ([`cycle::Served`], 01M8JZYKXTNKKKFW1SWXGS508Z). An error is the
+    /// reason in its part.
+    fn served<'a>(&'a self, wave: &'a Wave) -> BoxFuture<'a, cycle::Served>;
+
+    /// Resumes the whole riff of `wave`, as the person, after the checks
+    /// after a deploy that each passed (01M8JZYKXTNKKKFW1SWXGS508Z).
+    /// riff-server refuses a person who is no admin, and a resume with no
+    /// proof of presence while the policy is `required`.
+    fn resume<'a>(&'a self, wave: &'a Wave) -> BoxFuture<'a, Result<()>>;
 
     /// The limit of GitHub that waits for its reset now (#1557). The watches
     /// make no call then. The default has none.
@@ -913,6 +976,52 @@ impl Lookout for Here {
             let sessions = api.who(&person, true).await?;
             let hosts = riff_client::daemons::hosts(&sessions);
             Ok(Riffs::hosts_of(&hosts, person.who().user(), &wave.host))
+        })
+    }
+
+    fn served<'a>(&'a self, wave: &'a Wave) -> BoxFuture<'a, cycle::Served> {
+        Box::pin(async move {
+            let text = |e: anyhow::Error| format!("{e:#}");
+            let api = riff_client::api::Api::new(&wave.server);
+            let server = match api.probe(crate::lifecycle::PROBE_WAIT).await {
+                Ok(probe) => probe
+                    .build
+                    .map(|b| b.version.to_string())
+                    .ok_or_else(|| "the server names no build".to_owned()),
+                Err(e) => Err(text(e)),
+            };
+            let person = wave
+                .place(None)
+                .and_then(|place| crate::identity::person(&place, &wave.server));
+            let (hosts, keys) = match (person, api.signed_in(None)) {
+                (Ok(person), Ok(api)) => (
+                    api.who(&person, true)
+                        .await
+                        .map(|sessions| cycle::Served::hosts_of(&sessions))
+                        .map_err(text),
+                    api.facts().await.map(|f| f.keys_fault).map_err(text),
+                ),
+                (Err(e), _) | (_, Err(e)) => {
+                    let why = text(e);
+                    (Err(why.clone()), Err(why))
+                }
+            };
+            cycle::Served {
+                server,
+                hosts,
+                keys,
+            }
+        })
+    }
+
+    fn resume<'a>(&'a self, wave: &'a Wave) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let person = crate::identity::person(&wave.place(None)?, &wave.server)?;
+            let api = riff_client::api::Api::new(&wave.server).signed_in(None)?;
+            let state = riff_core::wire::RiffState::Running;
+            api.set_pause(&person, &riff_client::api::PauseScope::Riff, state)
+                .await?;
+            Ok(())
         })
     }
 
@@ -1130,6 +1239,19 @@ impl Watches {
                     Err(e) => eprintln!("riff daemon: {repo}: cannot read the hosts: {e:#}"),
                 }
             }
+            // The checks after a deploy that passed need the shared riff
+            // (01M8JZYKXTNKKKFW1SWXGS508Z): the look asks it while the job
+            // Deploy runs or passed.
+            let ends = |w: &Watch| {
+                matches!(w.op, Op::Deploy { .. })
+                    && matches!(
+                        w.seen.state,
+                        Some(DeployState::Running | DeployState::Passed)
+                    )
+            };
+            if watches.iter().any(ends) {
+                riffs.served = Some(lookout.served(&wave).await);
+            }
             let seen = {
                 let (lookout, wave) = (lookout.clone(), wave.clone());
                 tokio::task::spawn_blocking(move || {
@@ -1223,7 +1345,10 @@ impl Watches {
             if let Err(e) = post_one(&**lookout, wave, post).await {
                 eprintln!("riff daemon: {}: {e:#}", watch.repo);
                 // The lead has no message yet: the next look tries again.
-                if matches!(post, Post::Lead(_) | Post::Once { .. }) {
+                if matches!(
+                    post,
+                    Post::Lead(_) | Post::Once { .. } | Post::Resume { .. }
+                ) {
                     return;
                 }
             }
@@ -1346,13 +1471,14 @@ async fn post_one(lookout: &dyn Lookout, wave: &Wave, post: &Post) -> Result<()>
         Post::Lead(body) => lookout.tell(wave, body, None).await,
         Post::Once { body, key } => lookout.tell(wave, body, Some(key)).await,
         Post::Leads(body) => lookout.leads(wave, body).await,
-        Post::Admins { tag, run, reminder } => {
-            let fact = BotFact::ReleaseWaits {
-                tag: tag.clone(),
-                run: *run,
-                reminder: *reminder,
-            };
-            lookout.bot(wave, fact).await
+        Post::Admins(fact) => lookout.bot(wave, fact.clone()).await,
+        Post::Resume { head, tail } => {
+            let resumed = lookout.resume(wave).await.map_err(|e| format!("{e:#}"));
+            if let Err(e) = &resumed {
+                eprintln!("riff daemon: {}: cannot resume the riff: {e}", wave.repo);
+            }
+            let body = format!("{head}{}{tail}", crate::text::watch_resumed(&resumed));
+            lookout.tell(wave, &body, None).await
         }
     }
 }
@@ -1439,6 +1565,14 @@ fn say_and_tell_leads(body: String, note: String, end: bool) -> Outcome {
 /// than `tag` that the forge has now ([`Op::Check`]). A read that fails
 /// counts none: the end of the deploy waits for no read.
 fn then_check(outcome: Outcome, forge: &dyn Forge, tag: &str, deployed: bool) -> Outcome {
+    Outcome {
+        then: Some(check_of(forge, tag, deployed)),
+        ..outcome
+    }
+}
+
+/// The watch of the check of `tag` that starts now ([`then_check`]).
+fn check_of(forge: &dyn Forge, tag: &str, deployed: bool) -> Op {
     let (comments, newer) = cycle::tag_version(tag)
         .ok()
         .and_then(|version| {
@@ -1452,14 +1586,11 @@ fn then_check(outcome: Outcome, forge: &dyn Forge, tag: &str, deployed: bool) ->
             Some((issue.map_or(0, |i| i.comments.len()), newer))
         })
         .unwrap_or_default();
-    Outcome {
-        then: Some(Op::Check {
-            tag: tag.to_owned(),
-            deployed,
-            comments,
-            newer,
-        }),
-        ..outcome
+    Op::Check {
+        tag: tag.to_owned(),
+        deployed,
+        comments,
+        newer,
     }
 }
 
@@ -1573,11 +1704,11 @@ fn look_deploy(
                         "The deploy of {tag} waits for a person: {run}. riff told each admin \
                          in riff chat. next: a person runs riff release approve {tag} in a terminal"
                     )),
-                    Post::Admins {
+                    Post::Admins(BotFact::ReleaseWaits {
                         tag: tag.to_owned(),
                         run: deploy.run,
                         reminder: false,
-                    },
+                    }),
                     Post::Leads(crate::text::release_note(Step::Waits, tag, &hold::by(repo))),
                 ],
                 end: false,
@@ -1593,11 +1724,11 @@ fn look_deploy(
             }
             seen.reminded_ms = Some(now_ms);
             Ok(Outcome {
-                posts: vec![Post::Admins {
+                posts: vec![Post::Admins(BotFact::ReleaseWaits {
                     tag: tag.to_owned(),
                     run: deploy.run,
                     reminder: true,
-                }],
+                })],
                 end: false,
                 then: None,
             })
@@ -1624,17 +1755,7 @@ fn look_deploy(
             if runs && waited < settle {
                 return Ok(Outcome::default());
             }
-            let next = next_of(forge, tag, &format!("riff release check {tag}"));
-            // What the job found, the failed checks or the reason; or what
-            // the message waited for; or the riff of the container.
-            let found = match &check {
-                Some(c) if !runs => {
-                    let found = cycle::check_none(&deploy, c)
-                        .map_or_else(|| cycle::log_of(tag, &deploy, c), Err);
-                    crate::text::deploy_check_found(&found).map(|words| format!(" {words}"))
-                }
-                _ => None,
-            };
+            // What the message waited for, or the riff of the container.
             let whys: Vec<String> = riff_why
                 .into_iter()
                 .chain(runs.then(|| crate::text::deploy_check_runs(run)))
@@ -1653,11 +1774,20 @@ fn look_deploy(
                 },
                 (true, false) => String::new(),
             };
+            // After the end of the job Check the deploy, riff runs the
+            // checks after the deploy by itself
+            // (01M8JZYKXTNKKKFW1SWXGS508Z). The shared riff comes from the
+            // look ([`Riffs::served`]): a watch that saw no run of the job
+            // waits one look for it.
+            if !runs {
+                let Some(served) = &deployed.riffs.served else {
+                    return Ok(Outcome::default());
+                };
+                return check_deploy(forge, deployed, (run, served), &riff);
+            }
+            let next = next_of(forge, tag, &format!("riff release check {tag}"));
             let said = say_and_tell_leads(
-                format!(
-                    "The deploy of {tag} passed: {run}.{}{riff} next: {next}",
-                    found.unwrap_or_default()
-                ),
+                format!("The deploy of {tag} passed: {run}.{riff} next: {next}"),
                 crate::text::release_note(Step::Deployed, tag, &hold::by(repo)),
                 true,
             );
@@ -1681,6 +1811,73 @@ fn look_deploy(
             Ok(then_check(said, forge, tag, false))
         }
     }
+}
+
+/// The checks after the deploy of the CI run `run` that passed, by the
+/// watch itself (01M8JZYKXTNKKKFW1SWXGS508Z): [`cycle::check`], the code of
+/// `riff release check`, with the facts `served` of the shared riff. `riff`
+/// is what the message waited for, or the riff of the container. The watch
+/// of the check counts the comments of the release issue from before the
+/// check, so the result is new to it.
+///
+/// - Each check passed: riff closed the release issue. The post resumes
+///   the whole riff, then tells the lead the result ([`Post::Resume`]).
+/// - A check failed, or could not run: the riff stays paused. The lead
+///   gets the result, and each admin one line of riff-bot
+///   ([`BotFact::ReleaseCheckFailed`]).
+///
+/// The message holds each check. Each other lead gets the note of the
+/// result, as after `riff release check` ([`cycle::check_step`]).
+fn check_deploy(
+    forge: &dyn Forge,
+    deployed: &Deployed,
+    (run, served): (&str, &cycle::Served),
+    riff: &str,
+) -> Result<Outcome> {
+    let (repo, tag) = (deployed.repo, deployed.tag);
+    let then = check_of(forge, tag, true);
+    let Checked::Ran {
+        lines,
+        passed,
+        issue,
+        ..
+    } = cycle::check(forge, tag, served, &mut |_| {})?
+    else {
+        // The job Deploy failed after the read of this look: the next look
+        // tells the lead.
+        return Ok(Outcome::default());
+    };
+    let step = cycle::check_step(&lines);
+    let next = next_of(forge, tag, &format!("riff release check {tag}"));
+    let tail = format!("{riff} next: {next}\n\n{}", cycle::verdict_lines(&lines));
+    let note = crate::text::release_note(step, tag, &hold::by(repo));
+    let posts = match passed {
+        true => vec![
+            Post::Resume {
+                head: crate::text::deploy_checked(tag, run, issue),
+                tail,
+            },
+            Post::Leads(note),
+        ],
+        false => {
+            let unknown = step == Step::CheckUnknown;
+            let head = crate::text::deploy_check_failed(tag, run, issue, unknown);
+            vec![
+                Post::Lead(format!("{head}{tail}")),
+                Post::Admins(BotFact::ReleaseCheckFailed {
+                    tag: tag.to_owned(),
+                    issue,
+                    unknown,
+                }),
+                Post::Leads(note),
+            ]
+        }
+    };
+    Ok(Outcome {
+        posts,
+        end: true,
+        then: Some(then),
+    })
 }
 
 /// One look of the watch of the check of `tag` (01M6XTS7RGXB30MFM6DZ7PVZ75).
@@ -1904,6 +2101,25 @@ mod tests {
         riffs: Mutex<Riffs>,
         /// What the daemon of each other host runs, as `who` tells it.
         hosts: Mutex<BTreeMap<String, Semver>>,
+        /// The facts of the shared riff for the checks after a deploy.
+        served: Mutex<cycle::Served>,
+        /// The resumes of the whole riff.
+        resumes: Mutex<usize>,
+        /// The refusal of a resume, when riff-server refuses it.
+        refused: Mutex<Option<String>>,
+    }
+
+    /// The shared riff after the deploy of `version`: riff-server and the
+    /// host of the test run it, and riff-server reads the keys.
+    fn served(version: &str) -> cycle::Served {
+        cycle::Served {
+            server: Ok(version.into()),
+            hosts: Ok(vec![(
+                "mike@thelio".into(),
+                format!("{version} bbf9227fd8cf 2026-10-22T02:02:45Z"),
+            )]),
+            keys: Ok(None),
+        }
     }
 
     impl Ground {
@@ -1925,7 +2141,26 @@ mod tests {
                 limit: Mutex::default(),
                 riffs: Mutex::default(),
                 hosts: Mutex::default(),
+                served: Mutex::new(served("3.3.0")),
+                resumes: Mutex::default(),
+                refused: Mutex::default(),
             })
+        }
+
+        /// The shared riff runs `version`.
+        fn serves(&self, version: &str) {
+            *self.served.lock().unwrap() = served(version);
+        }
+
+        /// The resumes of the whole riff since the last call.
+        fn resumes(&self) -> usize {
+            std::mem::take(&mut self.resumes.lock().unwrap())
+        }
+
+        /// Each write of the forge, of each clone that a look made. The
+        /// release issue of the forge has them ([`Fake`]).
+        fn writes(&self) -> Vec<String> {
+            self.forge.lock().unwrap().log()
         }
 
         fn riffs(&self, change: impl FnOnce(&mut Riffs)) {
@@ -2012,6 +2247,20 @@ mod tests {
 
         fn hosts<'a>(&'a self, _: &'a Wave) -> BoxFuture<'a, Result<BTreeMap<String, Semver>>> {
             Box::pin(async move { Ok(self.hosts.lock().unwrap().clone()) })
+        }
+
+        fn served<'a>(&'a self, _: &'a Wave) -> BoxFuture<'a, cycle::Served> {
+            Box::pin(async move { self.served.lock().unwrap().clone() })
+        }
+
+        fn resume<'a>(&'a self, _: &'a Wave) -> BoxFuture<'a, Result<()>> {
+            Box::pin(async move {
+                *self.resumes.lock().unwrap() += 1;
+                match self.refused.lock().unwrap().clone() {
+                    Some(why) => Err(anyhow!(why)),
+                    None => Ok(()),
+                }
+            })
         }
     }
 
@@ -2377,13 +2626,49 @@ mod tests {
         assert_eq!(ground.chats().len(), 1);
     }
 
+    /// The CI run 9 of the tag.
+    const URL: &str = "https://github.com/o/r/actions/runs/9";
+
+    /// The lines of the checks after the deploy of v3.3.0 when each passed.
+    const EACH_PASSED: &str = "- riff server shows the build: passed\n\
+                               - riff-server reads the keys of the GitHub Apps: passed\n\
+                               - no run of 503 longer than 20 s: passed\n\
+                               - no 500 of riff-server: passed\n\
+                               - no 401 or 429 of the token store: passed\n\
+                               - no old instance takes the lease: passed\n\
+                               - each host takes the build: passed\n";
+
+    /// The message of the watch after the deploy of v3.3.0 whose checks
+    /// each passed: riff closed the release issue #7 and resumed the riff
+    /// (01M8JZYKXTNKKKFW1SWXGS508Z). `riff` is what the message waited for,
+    /// or the riff of the container (01M6WBX2G1PX11D89HNBAZ6MCM).
+    fn each_passed(riff: &str) -> String {
+        format!(
+            "{}, and resumed the riff.{riff} next: riff wave end N, for the wave of the \
+             release\n\n{EACH_PASSED}",
+            crate::text::deploy_checked("v3.3.0", URL, 7)
+        )
+    }
+
+    /// The note of `step` of v3.3.0 to each other lead.
+    fn note(step: Step) -> String {
+        crate::text::release_note(step, "v3.3.0", "the lead of o/r")
+    }
+
+    /// 01M8JZYKXTNKKKFW1SWXGS508Z: after a deploy that passed, the watch
+    /// runs the checks after the deploy by itself, with the code of `riff
+    /// release check`. Each passed: riff writes the result on the release
+    /// issue, closes it, resumes the riff, and the lead gets one message
+    /// with each check. Each other lead gets the note of the checks, and no
+    /// admin a line. A `riff release check` after it changes nothing.
     #[tokio::test]
-    async fn a_deploy_that_passes_tells_the_lead_once() {
+    async fn a_deploy_that_passes_runs_the_checks_resumes_the_riff_and_tells_the_lead_once() {
         let dir = daemon_dir();
         let ground = Ground::new(Fake::ready("3.3.0"));
         ground.forge(|f| {
             f.deploy = deploy(DeployState::Waiting, &[]);
             f.tags = vec!["v3.3.0".into()];
+            f.issue = issue_with(true, &[]);
         });
         watch(dir.path(), deploy_op(None));
         look(dir.path(), &ground, MINUTE).await;
@@ -2393,29 +2678,93 @@ mod tests {
         ground.forge(|f| f.deploy = deploy(DeployState::Running, &[]));
         look(dir.path(), &ground, 2 * MINUTE).await;
         assert!(ground.told().is_empty() && ground.chats().len() == 1);
+        assert!(ground.writes().is_empty(), "no check while the job runs");
         ground.forge(|f| f.deploy = deploy(DeployState::Passed, &[]));
         look(dir.path(), &ground, 3 * MINUTE).await;
-        assert_eq!(
-            ground.told(),
-            [
-                "The deploy of v3.3.0 passed: https://github.com/o/r/actions/runs/9. next: \
-                 riff release check v3.3.0"
-            ]
+        assert_eq!(ground.told(), [each_passed("")]);
+        assert_eq!(ground.resumes(), 1);
+        let writes = ground.writes();
+        assert_eq!(writes.len(), 2, "{writes:?}");
+        assert!(
+            writes[0].starts_with(&format!(
+                "comment #7\nriff release check v3.3.0: passed\n\n{EACH_PASSED}"
+            )),
+            "{writes:?}"
         );
-        assert_eq!(
-            ground.leads(),
-            [
-                crate::text::release_note(Step::Waits, "v3.3.0", "the lead of o/r"),
-                crate::text::release_note(Step::Deployed, "v3.3.0", "the lead of o/r"),
-            ]
+        assert_eq!(writes[1], "close #7");
+        assert!(ground.chats().is_empty(), "no line to the admins");
+        assert_eq!(ground.leads(), [note(Step::Waits), note(Step::Checked)]);
+
+        // A run by hand after it changes nothing.
+        let forge = ground.forge.lock().unwrap().clone();
+        let done = cycle::check(&forge, "v3.3.0", &served("3.3.0"), &mut |_| {}).unwrap();
+        assert!(
+            matches!(done, Checked::Ran { changed: false, .. }),
+            "{done:?}"
         );
+        assert_eq!(ground.writes(), writes);
+
+        // The watch of the check ends at the closed issue.
         look(dir.path(), &ground, 4 * MINUTE).await;
         assert!(ground.told().is_empty() && ground.leads().is_empty());
-        assert_eq!(kept(dir.path()), [check_op(true)]);
+        assert_eq!(ground.resumes(), 0);
+        assert!(kept(dir.path()).is_empty());
+    }
+
+    /// 01M8JZYM3JG80CWM07AQVMA1S8: a message of the checks that does not go
+    /// out stays for the next look. The next look checks again, and the
+    /// release issue has the result already: it writes nothing more. It
+    /// resumes the riff again, and the lead gets the message one time.
+    #[tokio::test]
+    async fn a_message_of_the_checks_that_does_not_go_out_writes_nothing_twice() {
+        let dir = daemon_dir();
+        let ground = Ground::new(Fake::ready("3.3.0"));
+        check_runs(&ground);
+        ground.forge(|f| f.deploy_check = log_checked("success", LOG_PASSED));
+        watch(dir.path(), deploy_op(None));
+        look(dir.path(), &ground, MINUTE).await;
+        ground.down.store(true, Ordering::SeqCst);
+        look(dir.path(), &ground, 2 * MINUTE).await;
+        assert!(ground.told().is_empty());
+        assert_eq!(kept(dir.path()), [deploy_op(None)]);
+        let writes = ground.writes();
+        assert_eq!(writes.len(), 2, "{writes:?}");
+
+        ground.down.store(false, Ordering::SeqCst);
+        look(dir.path(), &ground, 3 * MINUTE).await;
+        assert_eq!(ground.told(), [each_passed("")]);
+        assert_eq!(ground.writes(), writes, "no second comment");
+        assert_eq!(ground.resumes(), 2);
+    }
+
+    /// 01M8JZYKXTNKKKFW1SWXGS508Z: when riff-server refuses the resume, for
+    /// example of a person who is no admin, the message says why, and names
+    /// the step of an admin.
+    #[tokio::test]
+    async fn a_resume_that_riff_server_refuses_names_the_step_of_an_admin() {
+        let dir = daemon_dir();
+        let ground = Ground::new(Fake::ready("3.3.0"));
+        check_runs(&ground);
+        ground.forge(|f| f.deploy_check = log_checked("success", LOG_PASSED));
+        *ground.refused.lock().unwrap() = Some("mike is not an admin".into());
+        watch(dir.path(), deploy_op(None));
+        look(dir.path(), &ground, MINUTE).await;
+        look(dir.path(), &ground, 2 * MINUTE).await;
+        let told = ground.told();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with(&format!(
+                "{}, but could not resume the riff: mike is not an admin. An admin runs riff \
+                 resume --riff to resume it. next: riff wave end N",
+                crate::text::deploy_checked("v3.3.0", URL, 7)
+            )),
+            "{told:?}"
+        );
     }
 
     /// A forge of v3.3.0 whose job Deploy passed, and whose job Check the
-    /// deploy runs: the tag has no status riff/deploy-check yet.
+    /// deploy runs: the tag has no status riff/deploy-check yet. The
+    /// release issue #7 is open.
     fn check_runs(ground: &Ground) {
         ground.forge(|f| {
             f.tags = vec!["v3.3.0".into()];
@@ -2425,13 +2774,14 @@ mod tests {
                 commit: "c1".into(),
                 status: None,
             };
+            f.issue = issue_with(true, &[]);
         });
     }
 
-    /// 01M77BT0489T9R084WEFHPMCR5: the message of a deploy that passed, and
-    /// the note to the other leads, wait for the status riff/deploy-check
-    /// of the job Check the deploy. The lead gets the step of the check
-    /// only then.
+    /// 01M77BT0489T9R084WEFHPMCR5, 01M8JZYKXTNKKKFW1SWXGS508Z: the checks
+    /// after a deploy that passed, and the message, wait for the status
+    /// riff/deploy-check of the job Check the deploy. Only then the watch
+    /// runs the checks.
     #[tokio::test]
     async fn a_deploy_that_passed_waits_for_the_job_check_the_deploy() {
         let dir = daemon_dir();
@@ -2442,41 +2792,33 @@ mod tests {
             look(dir.path(), &ground, minute * MINUTE).await;
         }
         assert!(ground.told().is_empty() && ground.leads().is_empty());
+        assert!(ground.writes().is_empty(), "no check yet");
         assert_eq!(kept(dir.path()), [deploy_op(None)]);
-        // The deploy passed: riff who says so while the message waits.
+        // The deploy passed: riff who says so while the checks wait.
         let watches = Watches::new(dir.path()).read().unwrap();
         assert_eq!(watches[0].release().unwrap().step, ReleaseStep::Passed);
 
-        // The job sets the status: the message goes before the job ends.
+        // The job sets the status: the checks run before the job ends.
         ground.forge(|f| f.deploy_check = log_checked("success", LOG_PASSED));
         look(dir.path(), &ground, 6 * MINUTE).await;
-        assert_eq!(
-            ground.told(),
-            [
-                "The deploy of v3.3.0 passed: https://github.com/o/r/actions/runs/9. next: \
-                 riff release check v3.3.0"
-            ]
-        );
-        assert_eq!(
-            ground.leads(),
-            [crate::text::release_note(
-                Step::Deployed,
-                "v3.3.0",
-                "the lead of o/r"
-            )]
-        );
+        assert_eq!(ground.told(), [each_passed("")]);
+        assert_eq!(ground.leads(), [note(Step::Checked)]);
+        assert_eq!(ground.resumes(), 1);
         assert_eq!(kept(dir.path()), [check_op(true)]);
     }
 
-    /// 01M77BT0489T9R084WEFHPMCR5: a job Check the deploy that failed, and a
-    /// status `error`, wake the lead with the reason: the failed checks of
-    /// the log, the description of the error, or the end of a job that set
-    /// no status.
+    /// 01M8JZYM0RT67TXA29YSV9X9ZN: a check after the deploy that fails, or
+    /// that cannot run, wakes the lead with the result of each check, and
+    /// each admin with one line of riff-bot. The riff stays paused, and the
+    /// watch of the check gives the step. Each other lead gets the note of
+    /// the result.
     #[tokio::test]
-    async fn a_job_check_the_deploy_that_fails_wakes_the_lead_with_the_reason() {
-        /// The end of the job, and the reason in the message of the lead.
-        type End = (Box<dyn Fn(&mut Fake)>, String);
-        let url = "https://github.com/o/r/actions/runs/9";
+    async fn a_check_after_the_deploy_that_fails_tells_the_lead_and_each_admin() {
+        /// The end of the job, whether no check failed and one could not
+        /// run, and a line of the message.
+        type End = (Box<dyn Fn(&mut Fake)>, bool, String);
+        let forward = "fix forward: after the fix merges, riff release test v3.4.0 --host HOST \
+                       and riff release cut 3.4.0; or roll back with riff release rollback v3.2.0";
         let cases: [End; 3] = [
             (
                 Box::new(|f| {
@@ -2486,9 +2828,8 @@ mod tests {
                         "503 run: 25 s, 500: 0, token store: 3, old lease: no",
                     );
                 }),
-                "The job Check the deploy found a failed check of the log: a run of 503 took 25 \
-                 s; 3 lines."
-                    .into(),
+                false,
+                "- no run of 503 longer than 20 s: failed: a run of 503 took 25 s\n".into(),
             ),
             (
                 Box::new(|f| {
@@ -2497,42 +2838,79 @@ mod tests {
                         "The job Check the deploy failed before it read the log.",
                     );
                 }),
-                "The check of the log has no result: the status riff/deploy-check of v3.3.0 \
-                 says: The job Check the deploy failed before it read the log."
-                    .into(),
+                true,
+                format!(
+                    "- no 500 of riff-server: riff could not check it: {}\n",
+                    crate::text::deploy_check_error(
+                        "v3.3.0",
+                        "The job Check the deploy failed before it read the log."
+                    )
+                ),
             ),
             (
                 Box::new(|f| {
                     f.deploy.as_mut().unwrap().check_job = CheckJob::Ended("cancelled".into());
                 }),
+                true,
                 format!(
-                    "The check of the log has no result: the job Check the deploy of {url} \
-                     ended with cancelled, and set no status riff/deploy-check for this deploy."
+                    "- no 500 of riff-server: riff could not check it: {}",
+                    crate::text::deploy_check_none(URL, Some("cancelled"))
                 ),
             ),
         ];
-        for (end, reason) in cases {
+        for (end, unknown, line) in cases {
             let dir = daemon_dir();
             let ground = Ground::new(Fake::ready("3.3.0"));
             check_runs(&ground);
             watch(dir.path(), deploy_op(None));
             look(dir.path(), &ground, MINUTE).await;
-            assert!(ground.told().is_empty(), "{reason}");
+            assert!(ground.told().is_empty(), "{line}");
             ground.forge(|f| end(f));
             look(dir.path(), &ground, 7 * MINUTE).await;
-            assert_eq!(
-                ground.told(),
-                [format!(
-                    "The deploy of v3.3.0 passed: {url}. {reason} next: riff release check v3.3.0"
-                )]
+            let next = match unknown {
+                true => "riff release check v3.3.0",
+                false => forward,
+            };
+            let told = ground.told();
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(
+                told[0].starts_with(&format!(
+                    "{} next: {next}\n\n- riff server shows the build: passed\n",
+                    crate::text::deploy_check_failed("v3.3.0", URL, 7, unknown)
+                )),
+                "{told:?}"
             );
-            assert_eq!(ground.leads().len(), 1, "{reason}");
-            assert_eq!(kept(dir.path()), [check_op(true)], "{reason}");
+            assert!(told[0].contains(&line), "{line}: {told:?}");
+            let failed = BotFact::ReleaseCheckFailed {
+                tag: "v3.3.0".into(),
+                issue: 7,
+                unknown,
+            };
+            assert_eq!(ground.chats(), [failed], "{line}");
+            let step = match unknown {
+                true => Step::CheckUnknown,
+                false => Step::CheckFailed,
+            };
+            assert_eq!(ground.leads(), [note(step)], "{line}");
+            assert_eq!(ground.resumes(), 0, "the riff stays paused");
+            assert!(!ground.writes().contains(&"close #7".to_owned()), "{line}");
+            assert_eq!(kept(dir.path()), [check_op(true)], "{line}");
+            look(dir.path(), &ground, 8 * MINUTE).await;
+            let step = match unknown {
+                true => ReleaseStep::Passed,
+                false => ReleaseStep::CheckFailed,
+            };
+            assert_eq!(steps(dir.path()), [step], "{line}");
+            assert!(
+                ground.told().is_empty() && ground.chats().is_empty(),
+                "{line}"
+            );
         }
     }
 
     /// 01M77BT0489T9R084WEFHPMCR5: after 30 minutes the message goes all
-    /// the same, and names the job that did not end.
+    /// the same, and names the job that did not end. The watch runs no
+    /// check: the lead runs it after the end of the job.
     #[tokio::test]
     async fn a_deploy_that_passed_names_after_30_minutes_the_job_check_the_deploy() {
         let dir = daemon_dir();
@@ -2546,19 +2924,21 @@ mod tests {
         look(dir.path(), &ground, 31 * MINUTE).await;
         assert_eq!(
             ground.told(),
-            [
-                "The deploy of v3.3.0 passed: https://github.com/o/r/actions/runs/9. riff \
-                 waited 30 minutes, but the job Check the deploy of \
-                 https://github.com/o/r/actions/runs/9 did not end. next: riff release check \
-                 v3.3.0"
-            ]
+            [format!(
+                "The deploy of v3.3.0 passed: {URL}. riff waited 30 minutes, but the job Check \
+                 the deploy of {URL} did not end. next: riff release check v3.3.0"
+            )]
         );
-        assert_eq!(ground.leads().len(), 1);
+        assert_eq!(ground.leads(), [note(Step::Deployed)]);
+        assert!(ground.writes().is_empty(), "no check");
+        assert_eq!(ground.resumes(), 0);
         assert_eq!(kept(dir.path()), [check_op(true)]);
     }
 
     /// 01M77BT0489T9R084WEFHPMCR5: a run by hand, as of a rollback, has no
-    /// job Check the deploy: its message waits for none.
+    /// job Check the deploy: the watch waits for none. The four checks of
+    /// the log are unknown, and name the check of a person on a host
+    /// (01M8JZYKXTNKKKFW1SWXGS508Z).
     #[tokio::test]
     async fn a_deploy_by_hand_waits_for_no_job_check_the_deploy() {
         let dir = daemon_dir();
@@ -2566,20 +2946,28 @@ mod tests {
         check_runs(&ground);
         ground.forge(|f| f.deploy.as_mut().unwrap().by_hand = true);
         watch(dir.path(), deploy_op(None));
+        // The first look saw no run of the job Deploy: the next look reads
+        // the shared riff.
         look(dir.path(), &ground, MINUTE).await;
-        assert_eq!(
-            ground.told(),
-            [
-                "The deploy of v3.3.0 passed: https://github.com/o/r/actions/runs/9. next: \
-                 riff release check v3.3.0"
-            ]
+        assert!(ground.told().is_empty());
+        look(dir.path(), &ground, 2 * MINUTE).await;
+        let told = ground.told();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with(&crate::text::deploy_check_failed("v3.3.0", URL, 7, true)),
+            "{told:?}"
         );
+        assert!(
+            told[0].contains("riff cloud check shared --since"),
+            "{told:?}"
+        );
+        assert_eq!(ground.chats().len(), 1);
     }
 
-    /// #1693, 01M6WBX2G1PX11D89HNBAZ6MCM: the message of a deploy that
-    /// passed, and the note to the other leads, wait until the daemon runs
-    /// the release and the lead runs the riff of the daemon. Each look is
-    /// a new daemon that reads the file.
+    /// #1693, 01M6WBX2G1PX11D89HNBAZ6MCM: the checks after a deploy that
+    /// passed, the message and the note to the other leads, wait until the
+    /// daemon runs the release and the lead runs the riff of the daemon.
+    /// Each look is a new daemon that reads the file.
     #[tokio::test]
     async fn a_deploy_that_passed_waits_for_the_new_riff_of_the_daemon_and_the_lead() {
         let dir = daemon_dir();
@@ -2587,6 +2975,7 @@ mod tests {
         ground.forge(|f| {
             f.deploy = deploy(DeployState::Passed, &[]);
             f.tags = vec!["v3.3.0".into()];
+            f.issue = issue_with(true, &[]);
         });
         let version = |v: &str| Some(v.parse().unwrap());
         ground.riffs(|r| {
@@ -2613,6 +3002,7 @@ mod tests {
         });
         look(dir.path(), &ground, 3 * MINUTE).await;
         assert!(ground.told().is_empty() && ground.leads().is_empty());
+        assert!(ground.writes().is_empty(), "no check yet");
         assert_eq!(kept(dir.path()), [deploy_op(None)]);
 
         // The end of the turn: the lead runs the riff of the daemon.
@@ -2620,25 +3010,16 @@ mod tests {
         look(dir.path(), &ground, 4 * MINUTE).await;
         assert_eq!(
             ground.told(),
-            [
-                "The deploy of v3.3.0 passed: https://github.com/o/r/actions/runs/9. Your \
-                 container runs v3.3.0, as the riff daemon of this host does. next: riff \
-                 release check v3.3.0"
-            ]
-        );
-        assert_eq!(
-            ground.leads(),
-            [crate::text::release_note(
-                Step::Deployed,
-                "v3.3.0",
-                "the lead of o/r"
+            [each_passed(
+                " Your container runs v3.3.0, as the riff daemon of this host does."
             )]
         );
+        assert_eq!(ground.leads(), [note(Step::Checked)]);
         assert_eq!(kept(dir.path()), [check_op(true)]);
     }
 
-    /// 01M6WBX2G1PX11D89HNBAZ6MCM: after 30 minutes the message goes all
-    /// the same, and says what it waited for.
+    /// 01M6WBX2G1PX11D89HNBAZ6MCM: after 30 minutes the checks run all the
+    /// same, and the message says what it waited for.
     #[tokio::test]
     async fn a_deploy_that_passed_tells_the_lead_after_30_minutes_what_it_waited_for() {
         let dir = daemon_dir();
@@ -2646,6 +3027,7 @@ mod tests {
         ground.forge(|f| {
             f.deploy = deploy(DeployState::Passed, &[]);
             f.tags = vec!["v3.3.0".into()];
+            f.issue = issue_with(true, &[]);
         });
         ground.riffs(|r| {
             r.daemon = Some("3.3.0".parse().unwrap());
@@ -2660,12 +3042,10 @@ mod tests {
         look(dir.path(), &ground, 31 * MINUTE).await;
         assert_eq!(
             ground.told(),
-            [
-                "The deploy of v3.3.0 passed: https://github.com/o/r/actions/runs/9. riff \
-                 waited 30 minutes, but your container still runs an old riff: riff starts it \
-                 again on the riff of the daemon at the end of your turn. next: riff release \
-                 check v3.3.0"
-            ]
+            [each_passed(
+                " riff waited 30 minutes, but your container still runs an old riff: riff starts \
+                 it again on the riff of the daemon at the end of your turn."
+            )]
         );
         assert_eq!(ground.leads().len(), 1);
         assert_eq!(kept(dir.path()), [check_op(true)]);
@@ -2677,6 +3057,7 @@ mod tests {
         ground.forge(|f| {
             f.deploy = deploy(DeployState::Passed, &[]);
             f.tags = vec!["v3.3.0".into()];
+            f.issue = issue_with(true, &[]);
         });
         ground.riffs(|r| {
             r.daemon = Some("3.3.0".parse().unwrap());
@@ -2685,9 +3066,9 @@ mod tests {
         });
     }
 
-    /// 01M6WFNDS76NESPXHMQPGHHQSS: with two hosts, the message of a deploy
-    /// that passed waits until the daemon of the other host runs the
-    /// release too.
+    /// 01M6WFNDS76NESPXHMQPGHHQSS: with two hosts, the checks after a deploy
+    /// that passed wait until the daemon of the other host runs the release
+    /// too.
     #[tokio::test]
     async fn a_deploy_that_passed_waits_until_each_host_runs_the_release() {
         let dir = daemon_dir();
@@ -2706,39 +3087,51 @@ mod tests {
         look(dir.path(), &ground, 11 * MINUTE).await;
         assert_eq!(
             ground.told(),
-            [
-                "The deploy of v3.3.0 passed: https://github.com/o/r/actions/runs/9. Your \
-                 container runs v3.3.0, as the riff daemon of this host does. next: riff \
-                 release check v3.3.0"
-            ]
+            [each_passed(
+                " Your container runs v3.3.0, as the riff daemon of this host does."
+            )]
         );
         assert_eq!(ground.leads().len(), 1);
         assert_eq!(kept(dir.path()), [check_op(true)]);
     }
 
-    /// 01M6WFNDS76NESPXHMQPGHHQSS: after 30 minutes the message goes all
-    /// the same, and names the host that still runs the old riff.
+    /// 01M6WFNDS76NESPXHMQPGHHQSS: after 30 minutes the checks run all the
+    /// same, and the message names the host that still runs the old riff.
+    /// The check of the hosts fails, so each admin gets the line, and the
+    /// riff stays paused (01M8JZYM0RT67TXA29YSV9X9ZN).
     #[tokio::test]
     async fn a_deploy_that_passed_names_after_30_minutes_the_host_on_the_old_riff() {
         let dir = daemon_dir();
         let ground = Ground::new(Fake::ready("3.3.0"));
         passed_on_this_host(&ground);
         ground.host("bob@pangolin", "3.2.0");
+        ground.served.lock().unwrap().hosts = Ok(vec![
+            ("bob@pangolin".into(), "3.2.0 929605821e54".into()),
+            ("mike@thelio".into(), "3.3.0 bbf9227fd8cf".into()),
+        ]);
         watch(dir.path(), deploy_op(None));
         look(dir.path(), &ground, MINUTE).await;
         look(dir.path(), &ground, 30 * MINUTE).await;
         assert!(ground.told().is_empty() && ground.leads().is_empty());
 
         look(dir.path(), &ground, 31 * MINUTE).await;
-        assert_eq!(
-            ground.told(),
-            [
-                "The deploy of v3.3.0 passed: https://github.com/o/r/actions/runs/9. riff \
-                 waited 30 minutes, but the riff daemon of bob@pangolin still runs v3.2.0, not \
-                 v3.3.0. next: riff release check v3.3.0"
-            ]
+        let told = ground.told();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with(&format!(
+                "{} riff waited 30 minutes, but the riff daemon of bob@pangolin still runs \
+                 v3.2.0, not v3.3.0. next: fix forward",
+                crate::text::deploy_check_failed("v3.3.0", URL, 7, false)
+            )),
+            "{told:?}"
         );
-        assert_eq!(ground.leads().len(), 1);
+        assert!(
+            told[0].contains("- each host takes the build: failed: bob@pangolin has 3.2.0"),
+            "{told:?}"
+        );
+        assert_eq!(ground.chats().len(), 1);
+        assert_eq!(ground.resumes(), 0);
+        assert_eq!(ground.leads(), [note(Step::CheckFailed)]);
         assert_eq!(kept(dir.path()), [check_op(true)]);
     }
 
@@ -2860,12 +3253,20 @@ mod tests {
     /// the release at each look: it waits for a person, it runs, it passed.
     /// At its end the watch of the check takes its place: it posts nothing
     /// and fetches nothing, gives the failed check, and ends with the check
-    /// that passed.
+    /// that passed. Here the checks of the watch could not all run: the job
+    /// Check the deploy set no status (01M8JZYKXTNKKKFW1SWXGS508Z).
     #[tokio::test]
     async fn the_watches_give_each_step_of_a_release_up_to_the_check_that_passed() {
         let dir = daemon_dir();
         let ground = Ground::new(Fake::ready("3.3.0"));
-        ground.forge(|f| f.tags = vec!["v3.3.0".into()]);
+        ground.forge(|f| {
+            f.tags = vec!["v3.3.0".into()];
+            f.issue = issue_with(true, &[]);
+            f.deploy_check = DeployCheck {
+                commit: "c1".into(),
+                status: None,
+            };
+        });
         watch(dir.path(), deploy_op(None));
         // The CI run builds: no step yet.
         ground.forge(|f| f.deploy = deploy(DeployState::Before, &[]));
@@ -2879,7 +3280,7 @@ mod tests {
         look(dir.path(), &ground, 3 * MINUTE).await;
         assert_eq!(steps(dir.path()), [ReleaseStep::Runs]);
 
-        // The job passed, and the message waits for the new riff.
+        // The job passed, and the checks wait for the new riff.
         ground.forge(|f| f.deploy = deploy(DeployState::Passed, &[]));
         ground.riffs(|r| {
             r.daemon = Some("3.2.0".parse().unwrap());
@@ -2890,7 +3291,8 @@ mod tests {
         assert_eq!(kept(dir.path()), [deploy_op(None)]);
         ground.told();
 
-        // The message goes: the watch of the check stays at the same step.
+        // The checks run, and could not all run: the watch of the check
+        // stays at the same step.
         ground.riffs(|r| r.daemon = Some("3.3.0".parse().unwrap()));
         look(dir.path(), &ground, 5 * MINUTE).await;
         assert_eq!(ground.told().len(), 1);
@@ -2903,17 +3305,18 @@ mod tests {
         assert_eq!(steps(dir.path()), [ReleaseStep::Passed]);
         assert_eq!(*ground.fetches.lock().unwrap(), [false], "only gh");
 
-        // A check could not run, then a check failed, then one passed.
-        ground.forge(|f| f.issue = issue_with(true, &["unknown"]));
+        // A person checked the log on a host, and a check of the lead
+        // failed, then one passed.
+        ground.forge(|f| {
+            f.log.lock().unwrap().clear();
+            f.issue = issue_with(true, &["unknown", "failed"]);
+        });
         look(dir.path(), &ground, 7 * MINUTE).await;
-        assert_eq!(steps(dir.path()), [ReleaseStep::Passed]);
-        ground.forge(|f| f.issue = issue_with(true, &["unknown", "failed"]));
+        assert_eq!(steps(dir.path()), [ReleaseStep::CheckFailed]);
         look(dir.path(), &ground, 8 * MINUTE).await;
         assert_eq!(steps(dir.path()), [ReleaseStep::CheckFailed]);
+        ground.forge(|f| f.issue = issue_with(true, &["unknown", "failed", "passed"]));
         look(dir.path(), &ground, 9 * MINUTE).await;
-        assert_eq!(steps(dir.path()), [ReleaseStep::CheckFailed]);
-        ground.forge(|f| f.issue = issue_with(true, &["failed", "passed"]));
-        look(dir.path(), &ground, 10 * MINUTE).await;
         assert!(kept(dir.path()).is_empty(), "the watch of the check goes");
         assert!(ground.told().is_empty() && ground.leads().is_empty() && ground.chats().is_empty());
     }
@@ -2942,7 +3345,8 @@ mod tests {
     /// 01M6XTS7RGXB30MFM6DZ7PVZ75: the watch of a check ends at a newer
     /// release, at a rollback, at a release issue that closed, and at a new
     /// watch of a deploy of the repository: a retry, or the deploy of an
-    /// older release.
+    /// older release. Here the check of the watch fails: riff-server still
+    /// shows the old build.
     #[tokio::test]
     async fn the_watch_of_a_check_ends_when_another_deploy_follows() {
         let ends: [Ends; 3] = [
@@ -2966,17 +3370,20 @@ mod tests {
         for (end, name) in ends {
             let dir = daemon_dir();
             let ground = Ground::new(Fake::ready("3.3.0"));
+            ground.serves("3.2.0");
             ground.forge(|f| {
                 f.tags = vec!["v3.3.0".into()];
                 f.deploy = deploy(DeployState::Passed, &[]);
+                f.issue = issue_with(true, &[]);
             });
             watch(dir.path(), deploy_op(None));
             look(dir.path(), &ground, MINUTE).await;
-            ground.forge(|f| f.issue = issue_with(true, &["failed"]));
             look(dir.path(), &ground, 2 * MINUTE).await;
+            assert_eq!(kept(dir.path()), [check_op(true)], "{name}");
+            look(dir.path(), &ground, 3 * MINUTE).await;
             assert_eq!(steps(dir.path()), [ReleaseStep::CheckFailed], "{name}");
             ground.forge(|f| end(f));
-            look(dir.path(), &ground, 3 * MINUTE).await;
+            look(dir.path(), &ground, 4 * MINUTE).await;
             assert!(kept(dir.path()).is_empty(), "{name}");
         }
 
@@ -3021,6 +3428,7 @@ mod tests {
         watch(dir.path(), deploy_op(None));
         watch(dir.path(), pull());
         look(dir.path(), &ground, MINUTE).await;
+        look(dir.path(), &ground, 2 * MINUTE).await;
         let kinds = |file: &str| -> Vec<String> {
             let text = std::fs::read_to_string(dir.path().join(file)).unwrap();
             let all: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
@@ -3033,11 +3441,13 @@ mod tests {
 
     /// 01M6XTS7RGXB30MFM6DZ7PVZ75: after a retry, the release issue holds
     /// the check of the failed deploy from before. Only a later check ends
-    /// the watch of the check of the deploy that passed.
+    /// the watch of the check of the deploy that passed: here the check of
+    /// the watch fails, and a check of the lead passes later.
     #[tokio::test]
     async fn the_watch_of_a_check_after_a_retry_waits_for_a_new_check() {
         let dir = daemon_dir();
         let ground = Ground::new(Fake::ready("3.3.0"));
+        ground.serves("3.2.0");
         ground.forge(|f| {
             f.tags = vec!["v3.3.0".into()];
             f.deploy = deploy(DeployState::Passed, &[]);
@@ -3049,6 +3459,7 @@ mod tests {
         };
         watch(dir.path(), deploy_op(Some(stale)));
         look(dir.path(), &ground, MINUTE).await;
+        look(dir.path(), &ground, 2 * MINUTE).await;
         let check = Op::Check {
             tag: "v3.3.0".into(),
             deployed: true,
@@ -3056,20 +3467,26 @@ mod tests {
             newer: 0,
         };
         assert_eq!(kept(dir.path()), [check]);
-        look(dir.path(), &ground, 2 * MINUTE).await;
-        assert_eq!(steps(dir.path()), [ReleaseStep::Passed]);
-        ground.forge(|f| f.issue = issue_with(true, &["failed deploy", "passed"]));
         look(dir.path(), &ground, 3 * MINUTE).await;
+        assert_eq!(steps(dir.path()), [ReleaseStep::CheckFailed]);
+        ground.forge(|f| {
+            f.log.lock().unwrap().clear();
+            f.issue = issue_with(true, &["failed deploy", "passed"]);
+        });
+        look(dir.path(), &ground, 4 * MINUTE).await;
         assert!(kept(dir.path()).is_empty());
     }
 
-    /// 01M6XTS7RGXB30MFM6DZ7PVZ75: after the deploy of an older release, the
-    /// newer release and the closed issue of the older release are from
-    /// before. Only the check of the older release ends the watch.
+    /// 01M6XTS7RGXB30MFM6DZ7PVZ75: after the deploy of an older release,
+    /// the newer release and the closed issue of the older release are from
+    /// before. Only the check of the older release ends the watch: here the
+    /// check of the watch (01M8JZYKXTNKKKFW1SWXGS508Z). It writes its
+    /// result on the closed issue of the older release, and closes nothing.
     #[tokio::test]
     async fn the_watch_of_a_check_after_a_rollback_waits_for_the_check() {
         let dir = daemon_dir();
         let ground = Ground::new(Fake::ready("3.3.0"));
+        ground.serves("3.2.0");
         ground.forge(|f| {
             f.releases = vec!["3.0.0", "3.2.0", "3.3.0"];
             f.tags = vec!["v3.2.0".into(), "v3.3.0".into()];
@@ -3095,10 +3512,13 @@ mod tests {
         };
         assert_eq!(kept(dir.path()), [check]);
         assert_eq!(steps(dir.path()), [ReleaseStep::Passed]);
-        ground.forge(|f| {
-            let issue = f.issue.as_mut().unwrap();
-            issue.comments.push(cycle::check_mark("v3.2.0", "passed"));
-        });
+        let writes = ground.writes();
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert!(
+            writes[0].starts_with("comment #6\nriff release check v3.2.0: passed\n"),
+            "{writes:?}"
+        );
+        assert_eq!(ground.resumes(), 1);
         look(dir.path(), &ground, 3 * MINUTE).await;
         assert!(kept(dir.path()).is_empty());
     }

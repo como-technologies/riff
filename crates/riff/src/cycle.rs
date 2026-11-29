@@ -29,7 +29,7 @@
 //! | `riff release status` | each session | the versions, what waits, the state and the next step ([`status`], 01M76428NPN7HZCNFCJW8H67RS) |
 //! | `riff release approve vX.Y.Z` | only a person in a terminal: never a session, also not the lead (01M6WZ40SFVZ6CRQ1H4Z27CWP4) | the pause of the riff, then the approval of `production`; it refuses while a lead holds the version, unless a person passes `--over-holds` ([`approve`], 01M58KMM3NFGJRW4CCV50KJQB2, 01M5SNV7E775DRY9QY60E8JPJR) |
 //! | `riff release hold vX.Y.Z REASON` | the lead of any user, also of a member | the hold of the version: each other lead hears it, `riff release status` shows it ([`crate::hold`], 01M5SNV78EBAYY4SZ891DM2MQG) |
-//! | `riff release check vX.Y.Z` | the lead | the checks after the deploy, the result on the release issue ([`check`], 01M58KMM5ZPAQ289S2YJVQ5WW6) |
+//! | `riff release check vX.Y.Z` | the lead; after a pass of the job `Deploy`, the watch of the deploy runs the same checks by itself | the checks after the deploy, the result on the release issue ([`check`], 01M58KMM5ZPAQ289S2YJVQ5WW6, 01M8JZYKXTNKKKFW1SWXGS508Z) |
 //! | `riff release retry vX.Y.Z` | the lead | the failed jobs of the CI run again ([`retry`], 01M58KMM8CV9731AWGVZQBB80D) |
 //! | `riff release rollback vPREV` | the lead | the deploy of an older release ([`rollback`], 01M58KMMAPJ33CQWR8GRX62GMR) |
 //! | `riff wave end N` | the lead | the end of the wave, after a checked release ([`wave_gate`], 01M58KMMCZCE7HDNVT9PVHVZX2) |
@@ -45,8 +45,8 @@
 //!     deploying --> deployed
 //!     deploying --> failed: the job Deploy failed
 //!     failed --> waiting: riff release retry
-//!     deployed --> checked: riff release check passes
-//!     deployed --> failed: riff release check fails
+//!     deployed --> checked: the checks pass (the watch of the deploy, or riff release check)
+//!     deployed --> failed: a check fails
 //!     failed --> rolled_back: riff release rollback, approve (a person)
 //!     checked --> [*]: riff wave end N
 //! ```
@@ -127,8 +127,8 @@
 //! (01M76SSFTGW41RHHV445ZM5RHY). Before the end of the job, with no
 //! status of this deploy, it refuses and changes nothing
 //! ([`check_waits`], 01M77BT4XB4T8MQVCY7MK0B843): the watch of the deploy
-//! gives the lead the step of the check only then
-//! ([`crate::watches`], 01M77BT0489T9R084WEFHPMCR5).
+//! runs the checks only then ([`crate::watches`],
+//! 01M77BT0489T9R084WEFHPMCR5, 01M8JZYKXTNKKKFW1SWXGS508Z).
 //!
 //! ```mermaid
 //! sequenceDiagram
@@ -136,7 +136,7 @@
 //!     participant C as the job Check the deploy (riff-check)
 //!     participant G as Cloud Logging
 //!     participant H as GitHub
-//!     participant L as riff release check (the lead)
+//!     participant L as riff release check (the watch, or the lead)
 //!     D->>C: the time before the deploy
 //!     Note over C: waits 5 minutes
 //!     C->>G: gcloud logging read, 4 filters
@@ -1826,6 +1826,17 @@ pub struct Served {
     pub keys: Result<Option<String>, String>,
 }
 
+impl Served {
+    /// `USER@HOST` and the build of its daemon, for each host of the
+    /// sessions `sessions` of `who`, as [`Served::hosts`] holds them.
+    pub fn hosts_of(sessions: &[riff_core::wire::SessionInfo]) -> Vec<(String, String)> {
+        riff_client::daemons::hosts(sessions)
+            .into_iter()
+            .map(|h| (format!("{}@{}", h.user, h.host), h.facts.build))
+            .collect()
+    }
+}
+
 /// The result of one check after a deploy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -2487,6 +2498,11 @@ pub enum Checked {
         passed: bool,
         /// The release issue, with the result.
         issue: u64,
+        /// False when the release issue had this result of this CI run
+        /// already, and no issue to close: riff wrote no comment and closed
+        /// nothing (01M8JZYM3JG80CWM07AQVMA1S8). The caller then resumes
+        /// nothing and tells no other lead.
+        changed: bool,
     },
 }
 
@@ -2517,21 +2533,63 @@ pub fn check_step(lines: &[(&'static str, Verdict)]) -> Step {
     }
 }
 
-/// The text of the result of [`checks`], for the release issue.
+/// The text of the result of [`checks`] after the deploy of the CI run
+/// `run`, for the release issue. The run tells two deploys of one tag
+/// apart, for example a rollback to an older release
+/// (01M8JZYM3JG80CWM07AQVMA1S8).
 ///
 /// ```
 /// use riff::cycle::{Verdict, check_text};
 ///
-/// let text = check_text("v3.3.0", &[("a", Verdict::Passed), ("b", Verdict::Unknown("no log".into()))]);
-/// assert_eq!(text, "riff release check v3.3.0: unknown\n\n- a: passed\n- b: riff could not check it: no log\n");
+/// let lines = [("a", Verdict::Passed), ("b", Verdict::Unknown("no log".into()))];
+/// let text = check_text("v3.3.0", "https://x/runs/9", &lines);
+/// assert_eq!(
+///     text,
+///     "riff release check v3.3.0: unknown\n\n- a: passed\n- b: riff could not check it: no \
+///      log\n\nThe CI run of the deploy: https://x/runs/9\n"
+/// );
 /// ```
-pub fn check_text(tag: &str, lines: &[(&'static str, Verdict)]) -> String {
+pub fn check_text(tag: &str, run: &str, lines: &[(&'static str, Verdict)]) -> String {
     let result = match check_step(lines) {
         Step::Checked => "passed",
         Step::CheckFailed => "failed",
         _ => "unknown",
     };
-    format!("{}\n\n{}", check_mark(tag, result), verdict_lines(lines))
+    format!(
+        "{}\n\n{}\nThe CI run of the deploy: {run}\n",
+        check_mark(tag, result),
+        verdict_lines(lines)
+    )
+}
+
+/// True when the release issue with the comments `comments` has the
+/// result `text` of [`check_text`] as its last check of `tag`: the last
+/// comment whose first line is a [`check_mark`] of `tag`. The space at the
+/// end of a line does not count (01M8JZYM3JG80CWM07AQVMA1S8).
+///
+/// ```
+/// use riff::cycle::{check_mark, has_result};
+///
+/// let passed = format!("{}\n\n- a: passed\n", check_mark("v3.3.0", "passed"));
+/// let failed = format!("{}\n\n- a: failed: 2 lines\n", check_mark("v3.3.0", "failed"));
+/// assert!(has_result(&[failed.clone(), passed.trim_end().into()], "v3.3.0", &passed));
+/// assert!(has_result(&[passed.clone(), "A word of a person.".into()], "v3.3.0", &passed));
+/// assert!(!has_result(&[passed.clone(), failed.clone()], "v3.3.0", &passed));
+/// assert!(!has_result(&[], "v3.3.0", &passed));
+/// ```
+pub fn has_result(comments: &[String], tag: &str, text: &str) -> bool {
+    let mark = check_mark(tag, "");
+    let lines = |text: &str| -> Vec<String> {
+        text.trim()
+            .lines()
+            .map(|line| line.trim_end().to_owned())
+            .collect()
+    };
+    comments
+        .iter()
+        .rev()
+        .find(|c| c.lines().next().is_some_and(|line| line.starts_with(&mark)))
+        .is_some_and(|last| lines(last) == lines(text))
 }
 
 /// One line `- NAME: VERDICT` for each check of `lines`.
@@ -2584,14 +2642,21 @@ fn log_verdicts(found: &Result<LogMeasures, String>) -> Vec<(&'static str, Verdi
 /// The checks after the deploy of `tag` (01M58KMM5ZPAQ289S2YJVQ5WW6). It
 /// refuses while the deploy did not end, and while it waits for the job
 /// `Check the deploy` ([`check_waits`], 01M77BT4XB4T8MQVCY7MK0B843): then
-/// it makes no release issue, writes nothing, and its caller tells no
-/// other lead. After a failed job `Deploy`, it files an issue with the
-/// failed jobs and the run in the current wave. Else it runs [`checks`],
-/// with the four checks of the log from the status [`DEPLOY_CHECK`] of
-/// the tag ([`log_of`]), and writes the result on the release issue.
-/// When each check passed, it closes the release issue. The caller
-/// resumes the riff after a failed deploy, and after a pass. It runs no
-/// `gcloud` (01M76SSFTGW41RHHV445ZM5RHY).
+/// it makes no release issue, writes nothing, and its caller tells no other
+/// lead. After a failed job `Deploy`, it files an issue with the failed
+/// jobs and the run in the current wave. Else it runs [`checks`], with the
+/// four checks of the log from the status [`DEPLOY_CHECK`] of the tag
+/// ([`log_of`]), and writes the result on the release issue. When each
+/// check passed, it closes the release issue. The caller resumes the riff
+/// after a failed deploy, and after a pass. It runs no `gcloud`
+/// (01M76SSFTGW41RHHV445ZM5RHY). The watch of the deploy runs it too, after
+/// a pass of the job `Deploy` ([`crate::watches`],
+/// 01M8JZYKXTNKKKFW1SWXGS508Z).
+///
+/// A second check of the same CI run with the same result changes
+/// nothing ([`has_result`]): no second comment, and no close of a closed
+/// issue. Then [`Checked::Ran`] has `changed` false. A pass still closes a
+/// release issue that is open, for example after a close that failed.
 ///
 /// It gives the text of the result ([`check_text`]) to `show` before it
 /// writes the comment (01M6H12QRZFBDTT5D5VQ4FB4C1). So a fault of the
@@ -2625,13 +2690,18 @@ pub fn check(
         }
         _ => None,
     };
-    let wave = forge.current_wave()?;
-    let issue = match forge.issue_of(&title(version))? {
+    let found = forge.issue_of(&title(version))?;
+    let issue = match &found {
         Some(issue) => issue.number,
-        None => forge.release_issue(&title(version), &wave, &issue_body(version))?,
+        None => forge.release_issue(
+            &title(version),
+            &forge.current_wave()?,
+            &issue_body(version),
+        )?,
     };
     match deploy.state {
         DeployState::Failed => {
+            let wave = forge.current_wave()?;
             let jobs = if deploy.failed.is_empty() {
                 "none named".to_owned()
             } else {
@@ -2661,18 +2731,25 @@ pub fn check(
             let log = log_of(&tag, &deploy, &status.unwrap_or_default());
             let lines = checks(version, served, &log);
             let passed = lines.iter().all(|(_, v)| *v == Verdict::Passed);
-            let result = check_text(&tag, &lines);
+            let result = check_text(&tag, &deploy.url, &lines);
             show(&result);
-            forge
-                .comment(issue, &result)
-                .with_context(|| text::release_check_unwritten(&tag, issue))?;
-            if passed {
+            let known = found
+                .as_ref()
+                .is_some_and(|i| has_result(&i.comments, &tag, &result));
+            if !known {
+                forge
+                    .comment(issue, &result)
+                    .with_context(|| text::release_check_unwritten(&tag, issue))?;
+            }
+            let close = passed && found.as_ref().is_none_or(|i| i.open);
+            if close {
                 forge.close(issue)?;
             }
             Ok(Checked::Ran {
                 lines,
                 passed,
                 issue,
+                changed: !known || close,
             })
         }
         other => {
@@ -3930,9 +4007,9 @@ impl Forge for GitHub {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::cell::RefCell;
 
-    /// A forge in memory. It logs each write.
+    /// A forge in memory. It logs each write. Each clone writes to the same
+    /// log, so a test sees the writes of the clone of a watch.
     #[derive(Default, Clone)]
     pub(crate) struct Fake {
         pub(crate) main: String,
@@ -3963,7 +4040,7 @@ pub(crate) mod tests {
         pub(crate) issue: Option<ReleaseIssue>,
         /// The release tags that hold each commit.
         pub(crate) released: Vec<(&'static str, Vec<&'static str>)>,
-        pub(crate) log: RefCell<Vec<String>>,
+        pub(crate) log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
         /// The failed jobs of the full check.
         pub(crate) failed: Vec<String>,
         /// The current wave and its open items.
@@ -4009,11 +4086,11 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn log(&self) -> Vec<String> {
-            self.log.borrow().clone()
+            self.log.lock().unwrap().clone()
         }
 
         fn write(&self, line: String) {
-            self.log.borrow_mut().push(line);
+            self.log.lock().unwrap().push(line);
         }
     }
 
@@ -4128,7 +4205,21 @@ pub(crate) mod tests {
                     comments: vec![],
                 }));
             }
-            Ok(self.issue.clone())
+            // The issue with the writes of the log: each comment, and a
+            // close.
+            let mut issue = self.issue.clone();
+            if let Some(issue) = issue.as_mut() {
+                let comment = format!("comment #{}\n", issue.number);
+                let close = format!("close #{}", issue.number);
+                for line in self.log() {
+                    match line.strip_prefix(&comment) {
+                        Some(body) => issue.comments.push(body.to_owned()),
+                        None if line == close => issue.open = false,
+                        None => {}
+                    }
+                }
+            }
+            Ok(issue)
         }
         fn comment(&self, issue: u64, body: &str) -> Result<()> {
             if self.comment_fails {
@@ -4491,7 +4582,7 @@ pub(crate) mod tests {
             issue: None,
             ..forge.clone()
         };
-        closed.log.borrow_mut().clear();
+        closed.log.lock().unwrap().clear();
         let error = cut(&closed, v("3.3.0"), None, &Words::default())
             .unwrap_err()
             .to_string();
@@ -4505,7 +4596,7 @@ pub(crate) mod tests {
             next_pr: Some((1141, "3.4.0")),
             ..forge
         };
-        forge.log.borrow_mut().clear();
+        forge.log.lock().unwrap().clear();
         let error = cut(&forge, v("3.3.0"), None, &Words::default())
             .unwrap_err()
             .to_string();
@@ -4813,7 +4904,7 @@ pub(crate) mod tests {
             ..Fake::ready("3.3.0")
         };
         let failed_deploy = "riff release check v3.3.0: failed deploy\n\nThe CI run x failed.";
-        let unknown = check_text("v3.3.0", &[("a", Verdict::Unknown("no log".into()))]);
+        let unknown = check_text("v3.3.0", "x", &[("a", Verdict::Unknown("no log".into()))]);
         let forward = "fix forward: after the fix merges, riff release test v3.4.0 --host HOST \
                        and riff release cut 3.4.0";
         let cases: Vec<(Fake, State, String)> = vec![
@@ -5257,6 +5348,82 @@ pub(crate) mod tests {
             "{log:?}"
         );
         assert_eq!(log[1], "close #7");
+        assert!(
+            log[0].ends_with("\nThe CI run of the deploy: https://github.com/o/r/actions/runs/9\n"),
+            "{log:?}"
+        );
+    }
+
+    /// 01M8JZYM3JG80CWM07AQVMA1S8: a second check of the same CI run with
+    /// the same result, for example after the check of the watch of the
+    /// deploy, writes no comment and closes nothing. A pass closes an issue
+    /// that is still open. The check of another run of the tag, as of a
+    /// rollback, writes again.
+    #[test]
+    fn a_second_check_with_the_same_result_changes_nothing() {
+        for build in ["3.3.0", "3.2.0"] {
+            let forge = deployed(deploy_status("success", LogMeasures::default()));
+            let mut first = String::new();
+            check(&forge, "v3.3.0", &served(build), &mut |text| {
+                first = text.to_owned()
+            })
+            .unwrap();
+            // The release issue after the first check, with the comment of a
+            // person after it.
+            let after = |open: bool| Fake {
+                issue: Some(ReleaseIssue {
+                    number: 7,
+                    open,
+                    comments: vec![first.trim_end().to_owned(), "Thanks.".into()],
+                }),
+                log: Default::default(),
+                ..forge.clone()
+            };
+            let passed = build == "3.3.0";
+            let again = after(!passed);
+            let done = check(&again, "v3.3.0", &served(build), &mut |_| {}).unwrap();
+            let Checked::Ran { changed, .. } = done else {
+                panic!("{done:?}")
+            };
+            assert!(!changed, "{build}");
+            assert!(again.log().is_empty(), "{build}: {:?}", again.log());
+
+            // The check of another run writes its result.
+            let mut other = after(!passed);
+            other.deploy.as_mut().unwrap().url = "https://github.com/o/r/actions/runs/10".into();
+            let done = check(&other, "v3.3.0", &served(build), &mut |_| {}).unwrap();
+            assert!(
+                matches!(done, Checked::Ran { changed: true, .. }),
+                "{done:?}"
+            );
+            assert!(
+                other.log()[0].starts_with("comment #7\n"),
+                "{:?}",
+                other.log()
+            );
+        }
+        // A close that failed: the second check of a pass closes the issue.
+        let forge = deployed(deploy_status("success", LogMeasures::default()));
+        let mut first = String::new();
+        check(&forge, "v3.3.0", &served("3.3.0"), &mut |text| {
+            first = text.to_owned()
+        })
+        .unwrap();
+        let open = Fake {
+            issue: Some(ReleaseIssue {
+                number: 7,
+                open: true,
+                comments: vec![first],
+            }),
+            log: Default::default(),
+            ..forge.clone()
+        };
+        let done = check(&open, "v3.3.0", &served("3.3.0"), &mut |_| {}).unwrap();
+        assert!(
+            matches!(done, Checked::Ran { changed: true, .. }),
+            "{done:?}"
+        );
+        assert_eq!(open.log(), ["close #7"]);
     }
 
     /// 01M6H12QRZFBDTT5D5VQ4FB4C1: the result goes to `show` before the
