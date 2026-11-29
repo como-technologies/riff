@@ -87,16 +87,17 @@
 //!
 //! In a terminal, `@` at the start of a word shows the names of the chat
 //! that fit the letters after it, on the rows under the prompt
-//! ([`crate::typeahead`], 01M6Y1EKGKNW2MH970PDF6PJK1). `Tab` or `Enter`
-//! picks the first name, and `Esc` closes the list. The list is the hint
-//! of the line editor, and the three keys are bindings of it: with no
-//! list, each key does its work of the line editor. The hint has no
-//! text for the line, so `→` puts none of the list in the line
-//! (01M6YDSREH39WWV6QHB0M7Z6P5).
+//! ([`crate::typeahead`], 01M6Y1EKGKNW2MH970PDF6PJK1). The row of the
+//! marked name starts with `›`: `↓` and `↑` move the mark, `Tab` or
+//! `Enter` picks the marked name, and `Esc` closes the list
+//! (01M8MBSB7T52C7KS2ZVH0PQDP1). The list is the hint of the line
+//! editor, and the five keys are bindings of it: with no list, each key
+//! does its work of the line editor. The hint has no text for the line,
+//! so `→` puts none of the list in the line (01M6YDSREH39WWV6QHB0M7Z6P5).
 //!
 //! ```text
 //! [riff] > @r
-//!   riff  project  online
+//! › riff  project  online
 //!   rita  person   offline
 //!   Tab or Enter picks riff. Esc closes the list.
 //! ```
@@ -114,7 +115,7 @@
 //!
 //! ```text
 //! [riff] > is #186
-//!   #1862  riff  Projects A: riff-server keeps the projects of the riff
+//! › #1862  riff  Projects A: riff-server keeps the projects of the riff
 //!   #1860  riff  Pick an issue with #: the type-ahead of the open issues
 //!   Tab or Enter picks #1862. Esc closes the list.
 //! ```
@@ -856,8 +857,9 @@ impl Known {
     }
 }
 
-/// The start of each row of a list under the prompt.
-const LISTED: &str = "  ";
+/// The columns of the start of each row of a list under the prompt
+/// ([`List::start`]).
+const LISTED: usize = 2;
 
 /// The hint of a list: its rows and its note, on the rows under the
 /// prompt. It is no text of the line: `→` at the end of the line puts
@@ -867,11 +869,16 @@ struct Listed(String);
 
 impl Listed {
     /// The hint of `list` in a terminal of `columns` columns: each row
-    /// is cut to the width ([`List::rows`]).
+    /// is cut to the width ([`List::rows`]), and the row of the marked
+    /// entry starts with `›`.
     fn of(list: &List, columns: usize) -> Listed {
-        let mut rows = list.rows(columns.saturating_sub(LISTED.len()));
+        let mut rows = list.rows(columns.saturating_sub(LISTED));
         rows.push(list.note());
-        Listed(rows.iter().map(|row| format!("\n{LISTED}{row}")).collect())
+        let rows = rows.iter().enumerate();
+        Listed(
+            rows.map(|(i, row)| format!("\n{}{row}", list.start(i)))
+                .collect(),
+        )
     }
 }
 
@@ -937,7 +944,7 @@ impl Hinter for Typing {
 
 /// A key of the type-ahead in the line editor, while the list of the
 /// names or of the issues shows (01M6Y1EKGKNW2MH970PDF6PJK1,
-/// 01M74CX9H7WT1T4EN70AVD2TGZ): `Enter` picks the first entry, as `Tab`
+/// 01M74CX9H7WT1T4EN70AVD2TGZ): `Enter` picks the marked entry, as `Tab`
 /// does ([`Typing`] is the completer), and `Esc` closes the list. With
 /// no list, the key does its work of the line editor: `Enter` sends the
 /// line.
@@ -967,8 +974,8 @@ impl ConditionalEventHandler for ListKey {
 const ESC_WAIT_MS: u16 = 50;
 
 /// `Tab`, and `Enter` while the list shows: the one completion is the
-/// first entry of the list, in the place of the `@` or `#` word. With no
-/// list, there is no completion.
+/// marked entry of the list, in the place of the `@` or `#` word. With
+/// no list, there is no completion.
 impl Completer for Typing {
     type Candidate = String;
 
@@ -992,18 +999,42 @@ impl Validator for Typing {}
 
 impl rustyline::Helper for Typing {}
 
-/// `↑` (`up`) or `↓` of the line editor, with the lines that the person
-/// sent ([`arrow`]).
+/// `↑` (`up`) or `↓` of the line editor, with the type-ahead and the
+/// lines that the person sent ([`arrow_key`]).
 struct Arrow {
     up: bool,
+    names: Arc<Mutex<Known>>,
     sent: Arc<Mutex<Sent>>,
 }
 
 impl ConditionalEventHandler for Arrow {
     fn handle(&self, _: &Event, _: RepeatCount, _: bool, ctx: &EventContext) -> Option<Cmd> {
+        let mut names = self.names.lock().ok()?;
         let mut sent = self.sent.lock().ok()?;
-        Some(arrow(&mut sent, self.up, ctx.line(), ctx.pos()))
+        Some(arrow_key(
+            &mut names,
+            &mut sent,
+            self.up,
+            ctx.line(),
+            ctx.pos(),
+        ))
     }
+}
+
+/// The command of `↑` (`up`) or `↓` on `line`, with the cursor at the
+/// byte `pos`. While the list of the type-ahead shows, the key moves its
+/// mark, and the line editor shows the list again
+/// (01M8MBSB7T52C7KS2ZVH0PQDP1). With no list, it is [`arrow`].
+fn arrow_key(known: &mut Known, sent: &mut Sent, up: bool, line: &str, pos: usize) -> Cmd {
+    let Some(list) = known.list(line, pos) else {
+        return arrow(sent, up, line, pos);
+    };
+    if up {
+        known.ahead.up(&list);
+    } else {
+        known.ahead.down(&list);
+    }
+    Cmd::Repaint
 }
 
 /// The command of `↑` (`up`) or `↓` on `line`, with the cursor at the
@@ -1084,7 +1115,8 @@ impl Screen {
         let sent = Arc::new(Mutex::new(Sent::default()));
         for (code, up) in [(KeyCode::Up, true), (KeyCode::Down, false)] {
             let sent = Arc::clone(&sent);
-            let arrow = EventHandler::Conditional(Box::new(Arrow { up, sent }));
+            let names = Arc::clone(&typing.names);
+            let arrow = EventHandler::Conditional(Box::new(Arrow { up, names, sent }));
             editor.bind_sequence(KeyEvent(code, Modifiers::NONE), arrow);
         }
         for (code, pick) in [(KeyCode::Enter, true), (KeyCode::Esc, false)] {
@@ -1244,7 +1276,7 @@ mod tests {
         let hint = typing.hint("hi @r", 5, &ctx).unwrap();
         assert_eq!(
             hint.display(),
-            "\n  riff  project  online\n  Tab or Enter picks riff. Esc closes the list."
+            "\n› riff  project  online\n  Tab or Enter picks riff. Esc closes the list."
         );
         assert_eq!(hint.completion(), None);
         assert_eq!(typing.hint("hi @zed", 7, &ctx), None);
@@ -1281,7 +1313,7 @@ mod tests {
         let list = known.list("is #186", 7).unwrap();
         assert_eq!(
             Listed::of(&list, 40).display(),
-            "\n  #1862  riff  Projects A: riff-server …\
+            "\n› #1862  riff  Projects A: riff-server …\
              \n  #1860  riff  Pick an issue\
              \n  Tab or Enter picks #1862. Esc closes the list."
         );
@@ -1294,6 +1326,61 @@ mod tests {
         assert_eq!(
             typing.complete("is #186", 7, &ctx).unwrap(),
             (3, vec!["#1862 ".to_owned()])
+        );
+    }
+
+    /// 01M8MBSB7T52C7KS2ZVH0PQDP1: while the list shows, `↓` moves the
+    /// mark to the second name, the hint shows it, and `Tab` or `Enter`
+    /// puts it in the line. `↑` at the first name, and `↓` at the last,
+    /// leave the mark. With no list, `↑` and `↓` keep their old use.
+    #[test]
+    fn an_arrow_moves_the_mark_of_the_list_and_tab_picks_the_marked_name() {
+        use riff_core::wire::{ChatName, NameKind};
+
+        let person = |name: &str| ChatName {
+            name: name.into(),
+            kind: NameKind::Person,
+            online: true,
+        };
+        let typing = Typing::default();
+        typing.names.lock().unwrap().names = Names::new(vec![person("riff"), person("rita")]);
+        let history = DefaultHistory::new();
+        let ctx = rustyline::Context::new(&history as &dyn History);
+        let mut sent = Sent::default();
+        sent.push("the first line");
+        let key = |sent: &mut Sent, up: bool, line: &str| {
+            let mut known = typing.names.lock().unwrap();
+            arrow_key(&mut known, sent, up, line, line.len())
+        };
+        let hint = |line: &str| typing.hint(line, line.len(), &ctx).unwrap();
+
+        hint("ask @r");
+        assert_eq!(key(&mut sent, true, "ask @r"), Cmd::Repaint);
+        assert!(hint("ask @r").display().starts_with("\n› riff"));
+        assert_eq!(key(&mut sent, false, "ask @r"), Cmd::Repaint);
+        assert_eq!(
+            hint("ask @r").display(),
+            "\n  riff  person   online\
+             \n› rita  person   online\
+             \n  Tab or Enter picks rita. Esc closes the list."
+        );
+        assert_eq!(key(&mut sent, false, "ask @r"), Cmd::Repaint);
+        assert_eq!(
+            typing.complete("ask @r", 6, &ctx).unwrap(),
+            (4, vec!["@rita ".to_owned()])
+        );
+        // A new letter puts the mark on the first name again.
+        assert!(hint("ask @ri").display().starts_with("\n› riff"));
+
+        // With no list, ↑ and ↓ do their old work.
+        assert_eq!(typing.hint("", 0, &ctx), None);
+        assert_eq!(
+            key(&mut sent, true, ""),
+            Cmd::Replace(Movement::WholeBuffer, Some("the first line".into()))
+        );
+        assert_eq!(
+            key(&mut sent, false, "my words"),
+            Cmd::Move(Movement::EndOfBuffer)
         );
     }
 

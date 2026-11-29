@@ -17,16 +17,18 @@
 //! again each [`crate::tui::forge::READ_EVERY`], and a `304` costs no
 //! point. After each key, a UI asks [`Ahead::list`] for the list of the
 //! line at the cursor, and shows it under the prompt of `riff chat`, or
-//! over the prompt of the Chat tab:
+//! over the prompt of the Chat tab. The row of the marked entry starts
+//! with [`MARKED`]. Here `↓` moved the mark of the list of `@r` to
+//! `rita`:
 //!
 //! ```text
 //! [riff] > is #12 done? @r
 //!   riff  project  online
-//!   rita  person   offline
-//!   Tab or Enter picks riff. Esc closes the list.
+//! › rita  person   offline
+//!   Tab or Enter picks rita. Esc closes the list.
 //!
 //! [riff] > is #186
-//!   #1862  riff  Projects A: riff-server keeps the projects of the riff
+//! › #1862  riff  Projects A: riff-server keeps the projects of the riff
 //!   #1860  riff  Pick an issue with #: the type-ahead of the open issues
 //!   Tab or Enter picks #1862. Esc closes the list.
 //! ```
@@ -46,11 +48,17 @@
 //! - **A list** shows at most [`SHOWN`] entries, and the number of the
 //!   others. With no entry, or when the word is the one entry of the list
 //!   already, no list shows.
-//! - **Tab or Enter** picks the first entry of the list ([`List::pick`]):
-//!   `@NAME`, or `#N` for an issue of the repository of the working
-//!   folder and `OWNER/REPO#N` for an issue of another repository, takes
-//!   the place of the word, and a space comes after it at the end of the
-//!   line.
+//! - **The mark** is on one entry of the list, on the first one of a new
+//!   list (01M8MBSB7T52C7KS2ZVH0PQDP1). `↓` and `↑` move it one entry
+//!   ([`Ahead::down`], [`Ahead::up`]), and it stops at the last and at
+//!   the first entry. A new letter or a delete in the word, and a move of
+//!   the cursor out of the word, put it on the first entry again
+//!   ([`Ahead::edited`]). With no list, `↑` and `↓` do their work of the
+//!   UI.
+//! - **Tab or Enter** picks the marked entry ([`List::pick`]): `@NAME`,
+//!   or `#N` for an issue of the repository of the working folder and
+//!   `OWNER/REPO#N` for an issue of another repository, takes the place
+//!   of the word, and a space comes after it at the end of the line.
 //! - **Esc** closes the list ([`Ahead::close`]). It stays closed until
 //!   the cursor leaves the word ([`Ahead::edited`]).
 //! - **The list never blocks the line.** A key types as before, and a
@@ -62,8 +70,9 @@
 //! stateDiagram-v2
 //!     [*] --> NoList
 //!     NoList --> List: type @ or # and letters that fit
-//!     List --> List: a letter that fits
-//!     List --> NoList: Tab or Enter picks the first entry
+//!     List --> List: a letter that fits, the mark on the first entry
+//!     List --> List: ↓ or ↑ moves the mark
+//!     List --> NoList: Tab or Enter picks the marked entry
 //!     List --> Closed: Esc
 //!     Closed --> NoList: the cursor leaves the word
 //!     List --> NoList: a letter that fits nothing
@@ -86,6 +95,15 @@
 //! assert_eq!(list.rows(80), ["riff  project  online", "rita  person   offline"]);
 //! assert_eq!(list.note(), "Tab or Enter picks riff. Esc closes the list.");
 //! assert_eq!(list.pick(line), ("is #12 done? @riff ".to_owned(), 19));
+//! // ↓ moves the mark to rita: Tab or Enter picks rita.
+//! ahead.down(&list);
+//! ahead.edited(line, line.len());
+//! let list = ahead.list(&names, &none, line, line.len()).unwrap();
+//! assert_eq!((list.mark, list.note()), (1, "Tab or Enter picks rita. Esc closes the list.".into()));
+//! assert_eq!(list.pick(line), ("is #12 done? @rita ".to_owned(), 19));
+//! // A new letter makes a new list, with the mark on its first entry.
+//! ahead.edited("is #12 done? @ri", 16);
+//! assert_eq!(ahead.list(&names, &none, "is #12 done? @ri", 16).unwrap().mark, 0);
 //! // Esc closes the list until the cursor leaves the word.
 //! ahead.close(line, line.len());
 //! assert!(ahead.list(&names, &none, line, line.len()).is_none());
@@ -130,13 +148,30 @@ pub const SHOWN: usize = 5;
 /// changes.
 pub const READ_EVERY: Duration = Duration::from_secs(30);
 
+/// The start of the row of the marked entry of a list, in the place of
+/// the two spaces before each other row (01M8MBSB7T52C7KS2ZVH0PQDP1).
+pub const MARKED: &str = "› ";
+
 /// The type-ahead of a prompt: the word of a list that the person closed
-/// with `Esc`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// with `Esc`, and the mark of the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ahead {
     /// The byte of the `@` or the `#` of the word whose list the person
     /// closed.
     closed: Option<usize>,
+    /// The mark that `↓` and `↑` moved, while its word stays.
+    mark: Option<Mark>,
+}
+
+/// The mark of the list of a word ([`Ahead::down`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Mark {
+    /// The byte of the sign of the word in the line.
+    at: usize,
+    /// The word: its sign and the letters after it.
+    word: String,
+    /// The index of the marked entry.
+    entry: usize,
 }
 
 impl Ahead {
@@ -145,7 +180,8 @@ impl Ahead {
     /// `@` word, and of `issues` for a `#` word. `None` when the cursor
     /// is at the end of no `@` or `#` word, when nothing fits the word,
     /// when the word is the one entry that fits, and while the list of
-    /// the word is closed.
+    /// the word is closed. The mark is on the first entry, or on the
+    /// entry that `↓` and `↑` moved it to for this word.
     ///
     /// ```
     /// use riff::typeahead::{Ahead, OpenIssues};
@@ -174,28 +210,44 @@ impl Ahead {
         line: &str,
         pos: usize,
     ) -> Option<List> {
-        let (at, mark, letters) = word(line, pos)?;
+        let (at, sign, letters) = word(line, pos)?;
         if self.closed == Some(at) {
             return None;
         }
-        let (more, entries) = match mark {
+        let (more, entries) = match sign {
             '@' => fit_names(names, letters)?,
             _ => fit_issues(issues, letters)?,
+        };
+        let word = &line[at..pos];
+        let mark = match &self.mark {
+            Some(m) if m.at == at && m.word == word => m.entry.min(entries.len() - 1),
+            _ => 0,
         };
         Some(List {
             at,
             end: pos,
-            mark,
+            word: word.to_owned(),
+            sign,
             entries,
             more,
+            mark,
         })
     }
 
     /// The person changed `line`, or moved the cursor to the byte `pos`:
-    /// a closed list opens again when the cursor left its word.
+    /// a closed list opens again when the cursor left its word, and the
+    /// mark goes back to the first entry when the word changed.
     pub fn edited(&mut self, line: &str, pos: usize) {
-        if word(line, pos).map(|(at, ..)| at) != self.closed {
+        let now = word(line, pos).map(|(at, ..)| (at, &line[at..pos]));
+        if now.map(|(at, _)| at) != self.closed {
             self.closed = None;
+        }
+        if self
+            .mark
+            .as_ref()
+            .is_some_and(|m| now != Some((m.at, m.word.as_str())))
+        {
+            self.mark = None;
         }
     }
 
@@ -203,10 +255,49 @@ impl Ahead {
     pub fn close(&mut self, line: &str, pos: usize) {
         self.closed = word(line, pos).map(|(at, ..)| at);
     }
+
+    /// `↓` while `list` shows: moves the mark to the next entry. At the
+    /// last entry, the mark stays.
+    ///
+    /// ```
+    /// use riff::typeahead::{Ahead, OpenIssues};
+    /// use riff_core::wire::{ChatName, NameKind};
+    ///
+    /// let person = |name: &str| ChatName { name: name.into(), kind: NameKind::Person, online: true };
+    /// let names = ["ann", "anna"].map(person);
+    /// let none = OpenIssues::default();
+    /// let mut ahead = Ahead::default();
+    /// let marked = |ahead: &Ahead| ahead.list(&names, &none, "@a", 2).unwrap().mark;
+    /// for _ in 0..3 {
+    ///     ahead.down(&ahead.list(&names, &none, "@a", 2).unwrap());
+    /// }
+    /// assert_eq!(marked(&ahead), 1);
+    /// ahead.up(&ahead.list(&names, &none, "@a", 2).unwrap());
+    /// assert_eq!(marked(&ahead), 0);
+    /// ```
+    pub fn down(&mut self, list: &List) {
+        self.mark_at(list, list.mark + 1);
+    }
+
+    /// `↑` while `list` shows: moves the mark to the entry before it. At
+    /// the first entry, the mark stays.
+    pub fn up(&mut self, list: &List) {
+        self.mark_at(list, list.mark.saturating_sub(1));
+    }
+
+    /// Puts the mark of `list` on its entry `entry`, or on its last
+    /// entry.
+    fn mark_at(&mut self, list: &List, entry: usize) {
+        self.mark = Some(Mark {
+            at: list.at,
+            word: list.word.clone(),
+            entry: entry.min(list.entries.len().saturating_sub(1)),
+        });
+    }
 }
 
 /// The `@` or `#` word that ends at the byte `pos` of `line`: the byte
-/// of its mark, the mark, and the letters after the mark. `None` when
+/// of its sign, the sign, and the letters after the sign. `None` when
 /// `pos` is in a word, or the word at the cursor does not start with `@`
 /// or `#`.
 fn word(line: &str, pos: usize) -> Option<(usize, char, &str)> {
@@ -433,27 +524,31 @@ impl Entry {
 /// ([`Ahead::list`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct List {
-    /// The byte of the mark of the word in the line.
+    /// The byte of the sign of the word in the line.
     pub at: usize,
     /// The byte of the end of the word: the cursor.
     pub end: usize,
-    /// The mark of the word: `@` or `#`.
-    pub mark: char,
-    /// The entries that show, at most [`SHOWN`]: the first one is the
-    /// pick of `Tab` and `Enter`.
+    /// The word: its sign and the letters after it.
+    pub word: String,
+    /// The sign of the word: `@` or `#`.
+    pub sign: char,
+    /// The entries that show, at most [`SHOWN`].
     pub entries: Vec<Entry>,
     /// The number of the other entries that fit the word.
     pub more: usize,
+    /// The index of the marked entry in `entries`: the pick of `Tab`
+    /// and `Enter`.
+    pub mark: usize,
 }
 
 impl List {
-    /// The entry that `Tab` and `Enter` pick.
-    pub fn first(&self) -> &Entry {
-        &self.entries[0]
+    /// The marked entry: the entry that `Tab` and `Enter` pick.
+    pub fn marked(&self) -> &Entry {
+        &self.entries[self.mark]
     }
 
     /// The text that takes the place of the word in `line`: the text of
-    /// the first entry, and a space at the end of the line.
+    /// the marked entry, and a space at the end of the line.
     ///
     /// ```
     /// use riff::typeahead::{Ahead, OpenIssues};
@@ -467,10 +562,10 @@ impl List {
     /// ```
     pub fn text(&self, line: &str) -> String {
         let space = if self.end == line.len() { " " } else { "" };
-        format!("{}{space}", self.first().text)
+        format!("{}{space}", self.marked().text)
     }
 
-    /// `line` after the pick of the first entry, and the byte of the
+    /// `line` after the pick of the marked entry, and the byte of the
     /// cursor after it.
     pub fn pick(&self, line: &str) -> (String, usize) {
         let text = self.text(line);
@@ -539,7 +634,7 @@ impl List {
             })
             .collect();
         if self.more > 0 {
-            let what = match self.mark {
+            let what = match self.sign {
                 '#' => "letters or digits",
                 _ => "letters",
             };
@@ -549,12 +644,29 @@ impl List {
         rows
     }
 
-    /// The note of the list: the keys, and the entry that they pick.
+    /// The note of the list: the keys, and the marked entry that they
+    /// pick.
     pub fn note(&self) -> String {
         format!(
             "Tab or Enter picks {}. Esc closes the list.",
-            self.first().name
+            self.marked().name
         )
+    }
+
+    /// The start of the row `row` of [`List::rows`]: [`MARKED`] for the
+    /// marked entry, else two spaces.
+    ///
+    /// ```
+    /// use riff::typeahead::{Ahead, OpenIssues};
+    /// use riff_core::wire::{ChatName, NameKind};
+    ///
+    /// let person = |name: &str| ChatName { name: name.into(), kind: NameKind::Person, online: true };
+    /// let names = ["ann", "anna"].map(person);
+    /// let list = Ahead::default().list(&names, &OpenIssues::default(), "@a", 2).unwrap();
+    /// assert_eq!([0, 1].map(|row| list.start(row)), ["› ", "  "]);
+    /// ```
+    pub fn start(&self, row: usize) -> &'static str {
+        if row == self.mark { MARKED } else { "  " }
     }
 }
 
@@ -615,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn the_word_is_a_mark_at_the_start_or_after_a_space_up_to_the_cursor() {
+    fn the_word_is_a_sign_at_the_start_or_after_a_space_up_to_the_cursor() {
         assert_eq!(word("@", 1), Some((0, '@', "")));
         assert_eq!(word("hi @ri", 6), Some((3, '@', "ri")));
         assert_eq!(word("hi\t@ri there", 6), Some((3, '@', "ri")));
@@ -687,7 +799,7 @@ mod tests {
         issues.read(vec![("o/r".into(), Ok(many))]);
         let list = Ahead::default().list(&[], &issues, "#fix", 4).unwrap();
         assert_eq!(list.entries.len(), SHOWN);
-        assert_eq!(list.first().text, "#8");
+        assert_eq!(list.marked().text, "#8");
         assert_eq!(list.more, 3);
         assert_eq!(
             list.rows(80).last().unwrap(),
@@ -839,5 +951,96 @@ mod tests {
         issues.read(vec![("o/r".into(), Ok(vec![bad]))]);
         let list = Ahead::default().list(&[], &issues, "#fix", 4).unwrap();
         assert_eq!(list.rows(80), ["#7  r  Fix it"]);
+    }
+
+    /// The list of `line` with the cursor at its end, after a key: `ahead`
+    /// sees the line, as a UI does after each key.
+    fn after_key(ahead: &mut Ahead, names: &[ChatName], line: &str) -> Option<List> {
+        ahead.edited(line, line.len());
+        ahead.list(names, &OpenIssues::default(), line, line.len())
+    }
+
+    /// 01M8MBSB7T52C7KS2ZVH0PQDP1: `↓` then `Enter` picks the second
+    /// entry, and the note names it.
+    #[test]
+    fn down_then_enter_picks_the_second_entry() {
+        let names = [person("riff"), person("rita"), person("rob")];
+        let mut ahead = Ahead::default();
+        let list = after_key(&mut ahead, &names, "ask @r").unwrap();
+        assert_eq!(list.mark, 0);
+        ahead.down(&list);
+        let list = after_key(&mut ahead, &names, "ask @r").unwrap();
+        assert_eq!(list.mark, 1);
+        assert_eq!(list.note(), "Tab or Enter picks rita. Esc closes the list.");
+        assert_eq!(list.pick("ask @r"), ("ask @rita ".to_owned(), 10));
+        assert_eq!(
+            (0..3).map(|row| list.start(row)).collect::<Vec<_>>(),
+            ["  ", MARKED, "  "]
+        );
+    }
+
+    /// 01M8MBSB7T52C7KS2ZVH0PQDP1: `↑` at the first entry and `↓` at the
+    /// last entry leave the mark where it is.
+    #[test]
+    fn the_mark_stays_at_the_first_and_at_the_last_entry() {
+        let names = [person("riff"), person("rita")];
+        let mut ahead = Ahead::default();
+        let list = after_key(&mut ahead, &names, "@r").unwrap();
+        ahead.up(&list);
+        let list = after_key(&mut ahead, &names, "@r").unwrap();
+        assert_eq!(list.marked().name, "riff");
+        for _ in 0..3 {
+            let list = after_key(&mut ahead, &names, "@r").unwrap();
+            ahead.down(&list);
+        }
+        let list = after_key(&mut ahead, &names, "@r").unwrap();
+        assert_eq!(list.marked().name, "rita");
+        ahead.up(&list);
+        assert_eq!(after_key(&mut ahead, &names, "@r").unwrap().mark, 0);
+    }
+
+    /// 01M8MBSB7T52C7KS2ZVH0PQDP1: a new letter, a delete and a move of
+    /// the cursor out of the word put the mark on the first entry again.
+    #[test]
+    fn a_new_letter_or_a_delete_puts_the_mark_on_the_first_entry() {
+        let names = [person("riff"), person("rita"), person("rob")];
+        let none = OpenIssues::default();
+        let mut ahead = Ahead::default();
+        let marked = |ahead: &mut Ahead, line: &str| after_key(ahead, &names, line).unwrap().mark;
+        let down = |ahead: &mut Ahead, line: &str| {
+            let list = after_key(ahead, &names, line).unwrap();
+            ahead.down(&list);
+        };
+        down(&mut ahead, "@r");
+        assert_eq!(marked(&mut ahead, "@r"), 1);
+        // A new letter, then a delete of it.
+        assert_eq!(marked(&mut ahead, "@ri"), 0);
+        assert_eq!(marked(&mut ahead, "@r"), 0);
+        // A key after the word keeps the mark. The cursor leaves the
+        // word, and comes back.
+        down(&mut ahead, "@r");
+        ahead.edited("@r hi", 2);
+        assert_eq!(ahead.list(&names, &none, "@r hi", 2).unwrap().mark, 1);
+        ahead.edited("@r hi", 1);
+        ahead.edited("@r hi", 2);
+        assert_eq!(ahead.list(&names, &none, "@r hi", 2).unwrap().mark, 0);
+        // The same word at another place has its own mark.
+        down(&mut ahead, "@r");
+        assert_eq!(ahead.list(&names, &none, "@r @r", 5).unwrap().mark, 0);
+    }
+
+    /// The mark of a list stays on its last entry when a read of the
+    /// names makes the list shorter.
+    #[test]
+    fn a_shorter_list_keeps_the_mark_on_its_last_entry() {
+        let mut ahead = Ahead::default();
+        let three = [person("riff"), person("rita"), person("rob")];
+        for _ in 0..2 {
+            let list = after_key(&mut ahead, &three, "@r").unwrap();
+            ahead.down(&list);
+        }
+        let two = [person("riff"), person("rita")];
+        let list = after_key(&mut ahead, &two, "@r").unwrap();
+        assert_eq!(list.marked().name, "rita");
     }
 }
