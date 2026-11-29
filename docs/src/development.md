@@ -4877,8 +4877,8 @@ riff daemon cache --clear
 riff daemon sweep
 ```
 
-The sweep removes each folder whose work is over, and the clone of each
-folder whose work is on `origin`: see
+The sweep removes each folder whose work is over, and a clone of an
+older riff in each folder whose work is on `origin`: see
 [The clone of a session that pushed its work](#the-clone-of-a-session-that-pushed-its-work).
 See also [Show or empty the compile cache of the container
 sessions](#show-or-empty-the-compile-cache-of-the-container-sessions),

@@ -735,7 +735,7 @@ mod scan {
     /// function of riff that calls it. A function with one of them gets
     /// the path from a line of [`NAMED`] or from its caller, so it follows
     /// no link, as a function with a line of [`NAMED`].
-    const GUARDED: [&str; 7] = [
+    const GUARDED: [&str; 8] = [
         "host_file::",
         "claude_folder(",
         "Opened::of(",
