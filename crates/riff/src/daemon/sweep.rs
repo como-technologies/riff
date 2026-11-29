@@ -7,14 +7,16 @@
 //! # Design
 //!
 //! Each session of `riff run` and of a wave has a folder of its own,
-//! `ITEM-ID8` in [`crate::run::sessions_dir`]: the clone `clone/`, often
-//! some GB, the transcripts `claude/`, the event log `events.jsonl` and
-//! some small files. At the end of a session that is no lead, the daemon
-//! removes the build of its clone, `clone/target` ([`remove_build`],
-//! 01M8J1JY9DE593K1RCEXKN7JJ5). The daemon removes the folder of each
-//! session that does not run when the work of its branch is over, and the
-//! clone of a work session when its work is on `origin`
-//! ([`Daemon::sweep`]):
+//! `ITEM-ID8` in [`crate::run::sessions_dir`]: the transcripts `claude/`,
+//! the event log `events.jsonl` and some small files. The clone of the
+//! session is in its container, and goes with it
+//! ([`crate::session_clone`]): a folder of an older riff can still hold a
+//! clone `clone/` with its `target`, often some GB. At the end of a
+//! session that is no lead, the daemon removes the build of a clone in its
+//! folder, `clone/target` ([`remove_build`], 01M8J1JY9DE593K1RCEXKN7JJ5).
+//! The daemon removes the folder of each session that does not run when
+//! the work of its branch is over, and the clone in the folder of a work
+//! session when its work is on `origin` ([`Daemon::sweep`]):
 //!
 //! - at its start, after it took up its sessions, and then each
 //!   [`EVERY`], also when no wave runs ([`Daemon::sweep_every`]);
@@ -24,14 +26,16 @@
 //!   (#1549);
 //! - at once, for `riff daemon sweep` ([`Ask::Sweep`](super::Ask::Sweep)).
 //!
-//! The sweep looks into no clone (#2138). A session writes its clone, and
-//! a git config can name a program that git runs on the host
-//! ([`crate::host_git`]). So the sweep decides from facts that no session
-//! can write:
+//! The sweep looks into no clone (#2138). A session writes its clone and
+//! each folder that it binds with write, and a git config can name a
+//! program that git runs on the host ([`crate::host_git`]). So the sweep
+//! decides from facts that no session can write:
 //!
 //! - the repository of the folder: its file [`REPO`], which the host
-//!   writes before the clone ([`note_repo`], 01M7DZ42EVHAT8N5MZEV97G3DW).
-//!   The container sees only `clone/` and `claude/` of the folder;
+//!   writes before the start ([`note_repo`], 01M7DZ42EVHAT8N5MZEV97G3DW).
+//!   Of the folder, the container sees `claude/`, `out/` with no GitHub,
+//!   and the file `origin-refs` with no write
+//!   ([`crate::session_clone::REFS`]);
 //! - the last commit of the clone: its file [`HEAD`], which the daemon
 //!   writes from the exit of the relay ([`note_head`],
 //!   01M7GA96FQS4PR0X6RNPMCT2V5). git read it in the container, at the end
@@ -65,8 +69,8 @@
 //!
 //! A folder also goes when it is [`OLD_DAYS`] old, with each fate, and
 //! with no call to the forge. A folder with no file [`REPO`] stays until
-//! then, and riff says why. The work of the clone that is not on `origin`
-//! goes with the folder: riff pushes nothing from a clone. The sweep
+//! then, and riff says why. riff pushes nothing from a folder: the work
+//! of a session is what it pushed (#2139). The sweep
 //! deletes each branch `riff-kept/*` of an older sweep after
 //! [`KEPT_DAYS`] days, and posts one digest note to the lead of the
 //! repository (01M5NVKNPD938ASWY4TD5BGK67, 01M5NVKNS35SC8P514GYDJSRQM).
@@ -81,7 +85,7 @@
 //!
 //! - the daemon has the record of the session;
 //! - a job of the daemon runs for the session of the folder, from before
-//!   the clone of its session to its last step after the end, which reads
+//!   the start of its session to its last step after the end, which reads
 //!   `events.jsonl` in the folder (`Daemon::in_job`,
 //!   01M53S7WDPQ2GWHJWJ6SZXZ5PN). The daemon has no record of the
 //!   session after its end. A job keeps each folder of its item that was
@@ -89,7 +93,7 @@
 //!   daemon took up (01M7GCESN7RY3GW6ZPP9PBM87D). The folder of an older
 //!   session of the item, which ended, does not run;
 //! - the `riff run` that made the folder runs. It holds the lock
-//!   `ITEM-ID8.lock` beside the folder from before the clone to its own
+//!   `ITEM-ID8.lock` beside the folder from before the start to its own
 //!   end ([`hold`]): its start can wait long for room, and the daemon has
 //!   no record of the session in that time.
 //!
@@ -456,8 +460,9 @@ pub fn held(folder: &Path) -> bool {
 
 /// The file in the folder of a session that names its repository
 /// `OWNER/REPO` (01M7DZ42EVHAT8N5MZEV97G3DW). The host writes it before
-/// the clone. The container sees only `clone/` and `claude/` of the
-/// folder, so no session writes it.
+/// the start. Of the folder, the container sees `claude/`, `out/` with no
+/// GitHub, and the file `origin-refs` with no write
+/// ([`crate::session_clone::REFS`]), so no session writes it.
 pub const REPO: &str = "repo";
 
 /// Writes the repository `repo` (`OWNER/REPO`) of the session of the
@@ -1014,7 +1019,7 @@ impl<R: Runtime + 'static> Daemon<R> {
     }
 
     /// Keeps the folder of the session of a job of `item` while the job
-    /// runs: from before the clone of its session to its last step after
+    /// runs: from before the start of its session to its last step after
     /// the end, which reads the folder (01M53S7WDPQ2GWHJWJ6SZXZ5PN). Take
     /// it before the job starts, and keep it to the end of
     /// [`crate::wave::finish`]. `own` is the folder of the session that a
@@ -1304,9 +1309,10 @@ impl<R: Runtime + 'static> Daemon<R> {
     /// purpose (01M5P26VW5GBJDQZGEYW9A77Y0, 01M8J1JYBYNPJRDS6T7FTX5V6C):
     /// it never removes a session that runs. The folder of an ended session
     /// of an item that runs again can go (01M7GCESN7RY3GW6ZPP9PBM87D). With
-    /// no `force`, the pull request of its work must have merged. The
-    /// leftover work of the clone goes with it. With [`Part::Clone`], a
-    /// folder with no clone is an error.
+    /// no `force`, the pull request of its work must have merged. The work
+    /// of a session is what it pushed (#2139): a clone that an older riff
+    /// left in the folder goes with its leftover work. With
+    /// [`Part::Clone`], a folder with no clone is an error.
     pub async fn remove_one(&self, name: &str, force: bool, part: Part) -> Result<String> {
         let _one = self.folders.sweep.lock().await;
         let Some(item) = item_of_folder(name).filter(|_| !name.contains('/')) else {
@@ -1964,6 +1970,7 @@ esac
             interrupt: false,
             model: None,
             github: None,
+            notes_key: None,
         };
         let path = crate::daemon::record_path(&here.dir, name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -2297,14 +2304,9 @@ esac
             line.contains("the pushed branch origin/worktree-issue-12"),
             "{line}"
         );
-        let next = here.daemon.sessions_dir().join("issue-12-2b3c4d5e/clone");
-        assert!(run::make_clone(&main, &next, "worktree-issue-12").unwrap());
-        assert_eq!(
-            git(&next, &["rev-parse", "--abbrev-ref", "HEAD"]),
-            "worktree-issue-12"
-        );
-        let new = run::new_clone_of(&next).unwrap();
-        assert!(!new.exists(), "the new clone moved into the folder");
+        // The next session goes on from the branch on origin: the host
+        // looks for it from the main clone, and makes no clone.
+        assert!(run::earlier(&main, &"worktree-issue-12".parse().unwrap()).unwrap());
 
         // The council of a verify reads the member files of `origin/main`
         // in the main clone.

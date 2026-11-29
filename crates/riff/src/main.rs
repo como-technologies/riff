@@ -605,13 +605,14 @@ enum Command {
     /// Run one work item in a rootless podman container
     ///
     /// It needs the riff daemon of this machine: see riff daemon. It
-    /// claims ITEM as a new worker session, makes a clone of its own in
-    /// the folder of riff, and asks the daemon to run claude -p in a
-    /// container of the session image. The daemon pulls the image when
-    /// this machine does not have it. riff run shows the events of the
-    /// session. At the end, it sends a verify request for the pull
-    /// request of the branch, releases ITEM, and keeps the clone until
-    /// the merge. Ctrl-C stops the container.
+    /// claims ITEM as a new worker session, and asks the daemon to run
+    /// claude -p in a container of the session image. The daemon pulls
+    /// the image when this machine does not have it. The session clones
+    /// the repository in its container, and its clone goes with the
+    /// container: only the commits that it pushes stay. riff run shows the
+    /// events of the session. At the end, it sends a verify request for
+    /// the pull request of the branch, and releases ITEM. Ctrl-C stops the
+    /// container.
     ///
     /// The session acts on GitHub with a token of a GitHub App of the
     /// riff, never with your token. With no such token, it does not
@@ -629,8 +630,13 @@ enum Command {
         #[arg(long)]
         image: Option<String>,
         /// Run a session with no GitHub: no token, no push and no pull
-        /// request. The start text holds the issue, the session commits on
-        /// its branch, and riff run names the command that pushes it.
+        /// request. Before the start, riff run fetches the default branch,
+        /// and the branch of ITEM when origin has it, into your clone. The
+        /// start text holds the issue, and the session commits on its
+        /// branch. riff run checks the bundle of its commits, copies at most
+        /// 1 GiB of it into the folder of the session, and names the
+        /// commands that push the branch from your clone, also when the
+        /// branch has an open pull request.
         #[arg(long)]
         no_github: bool,
     },
@@ -1706,27 +1712,31 @@ enum DaemonCommand {
     /// It removes the folder of each session that does not run, when the
     /// pull request of its branch merged or closed, when its issue is
     /// closed and its branch has no pull request, or when the folder had
-    /// no change for 30 days. It removes the clone of a work session also
-    /// while its pull request is open, when the last commit of the clone is
-    /// on its branch on origin: the transcripts and the event log of the
-    /// folder stay. It runs no git in the clone: the work of the clone that
-    /// is not on origin goes with the folder. It also removes each old
-    /// clone of a lead that a start of the lead could not remove. It
-    /// prints each folder or clone that it removed, and each folder that
-    /// stays for a fault, with the reason.
+    /// no change for 30 days. The clone of a session is in its container,
+    /// and goes with it. When the folder of an older riff holds the clone
+    /// of a work session, it removes that clone also while its pull request
+    /// is open, when the last commit of the clone is on its branch on
+    /// origin: the transcripts and the event log of the folder stay. riff
+    /// runs no git in a folder of a session: the work of such a clone that
+    /// is not on origin goes with it. It also removes each old clone of a
+    /// lead that a start of the lead could not remove. It prints each
+    /// folder or clone that it removed, and each folder that stays for a
+    /// fault, with the reason.
     Sweep {
         /// Remove the folder NAME of one ended session, for example
         /// issue-12-1a2b3c4d. riff removes it when the pull request of its
-        /// work merged, with the work of its clone. It never removes the
-        /// folder of a session that runs.
+        /// work merged, with each file in it. It never removes the folder
+        /// of a session that runs.
         #[arg(long, value_name = "NAME")]
         remove: Option<String>,
         /// With --remove, remove the folder also when its work is not on a
-        /// merged branch. The work in the clone is lost.
+        /// merged branch. A clone of an older riff in the folder goes, with
+        /// its work.
         #[arg(long, requires = "remove")]
         force: bool,
-        /// With --remove, remove only the clone of the folder, with its
-        /// build. The transcripts and the event log of the folder stay.
+        /// With --remove, remove only the clone of an older riff in the
+        /// folder, with its build. The transcripts and the event log of the
+        /// folder stay.
         #[arg(long, requires = "remove")]
         clone_only: bool,
         /// Ask the riff daemon of HOST, through riff-server. riff waits
@@ -1890,8 +1900,9 @@ enum HostCommand {
     /// host has room: see riff daemon limit. Each session does one item
     /// in its own container, and ends. The daemon claims each item, sends
     /// the verify request, reports the result of each verify, and removes
-    /// the clone of each item after its merge. It needs the sign-in of
-    /// riff, of gh and of claude on this machine. The host keeps the part
+    /// the folder of each session after its merge. The clone of a session
+    /// goes with its container. It needs the sign-in of riff, of gh and of
+    /// claude on this machine. The host keeps the part
     /// workers until riff host leave, also over a restart of the daemon
     /// and over an update. The host can also run the lead of the project:
     /// when no lead runs, the daemon of a host that joined claims the lead
@@ -1950,7 +1961,8 @@ enum LeadCommand {
     ///
     /// The riff daemon of a host that joined the project starts the lead:
     /// claude with a terminal in a container of the session image, with a
-    /// clone and a Claude folder of its own that stay between starts.
+    /// Claude folder of its own that stays between starts. The lead clones
+    /// the repository in its container at each start.
     /// When the lead runs on this host, riff attaches to it. Ctrl-P Ctrl-Q
     /// detaches: the lead runs on. The Sessions tab of riff shows it and
     /// attaches to it too.
@@ -3649,9 +3661,18 @@ async fn relay_command(
             }
             Ok(())
         }
-        None if terminal => Err(riff::session_relay::terminal(&session)),
         None => {
-            let code = riff::session_relay::main(session).await?;
+            let ran = if terminal {
+                riff::session_relay::terminal(&session).await
+            } else {
+                riff::session_relay::main(session).await
+            };
+            // Each line of the relay itself starts with `riff relay: `,
+            // also its error (01M7GJBFAJDCYCMRDSWSX3VNWX).
+            let code = ran.unwrap_or_else(|e| {
+                eprintln!("{}", text::relay(&format!("{e:#}")));
+                1
+            });
             std::process::exit(code)
         }
     }
