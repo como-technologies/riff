@@ -81,22 +81,24 @@
 //!   01M6Y1EKGKNW2MH970PDF6PJK1, 01M6Y1ES82XHFGANKZS7AF3CP2): an `@` at
 //!   the start of a word shows the names of the chat that fit the letters
 //!   after it. Its rows take the last rows of the log over the prompt,
-//!   under the text of the line, and the first name, the pick, is in
-//!   reverse video. They take no row of the newest line of the log, and
-//!   leave the log one row at least: in a short tab the list shows fewer
-//!   names, and the pick at least (01M6Z8AHH9FW3A3132YF8XH7R9). `Tab` or
-//!   `Enter` picks it ([`Key::Pick`]), and `Esc` closes the list
+//!   under the text of the line. The marked name, the pick, starts with
+//!   `›` and is in reverse video (01M8MBSB7T52C7KS2ZVH0PQDP1). The rows
+//!   take no row of the newest line of the log, and leave the log one row
+//!   at least: in a short tab the list shows fewer names, and the pick at
+//!   least (01M6Z8AHH9FW3A3132YF8XH7R9). `↓` and `↑` move the mark
+//!   ([`Key::MarkDown`], [`Key::MarkUp`]), `Tab` or `Enter` picks the
+//!   marked name ([`Key::Pick`]), and `Esc` closes the list
 //!   ([`Key::Close`]): [`key_of`] gives these keys only while the list
 //!   shows ([`Chat::list`]). [`Link`] reads the names at its start and
 //!   each [`READ_EVERY`], and gives them as [`Came::Names`].
 //!
 //!   ```text
 //!    13:12 <riff> #1608 merged
-//!     riff  project  online
+//!   › riff  project  online
 //!     rita  person   offline
 //!   > ask @r
 //!    Tab or Enter picks riff. Esc closes the list.
-//!    Tab pick  Esc close  Ctrl-C quit
+//!    Tab pick  ↑↓ move  Esc close  Ctrl-C quit
 //!   ```
 //! - **The list of the issues** (01M74CX2V9YAF0KFPJDRM4DA83,
 //!   01M74CX9H7WT1T4EN70AVD2TGZ, 01M74CXE1703NASW3BWWA6ESGY): a `#` at
@@ -112,11 +114,11 @@
 //!
 //!   ```text
 //!    13:12 <riff> #1608 merged
-//!     #1862  riff  Projects A: riff-server keeps the projects of the riff
+//!   › #1862  riff  Projects A: riff-server keeps the projects of the riff
 //!     #1860  riff  Pick an issue with #: the type-ahead of the open issues
 //!   > is #186
 //!    Tab or Enter picks #1862. Esc closes the list.
-//!    Tab pick  Esc close  Ctrl-C quit
+//!    Tab pick  ↑↓ move  Esc close  Ctrl-C quit
 //!   ```
 //! - **The note line** says what `Enter` does with a command, or why
 //!   the chat will not send it ([`prompt_note`]). It never says whom a
@@ -196,8 +198,8 @@ const WARNING: Style = Style::new().fg(Color::Yellow);
 /// The style of a fault of the stream.
 const ERROR: Style = Style::new().fg(Color::Red);
 
-/// The style of the name that `Tab` and `Enter` pick in the list of the
-/// names.
+/// The style of the marked entry of a list: the entry that `Tab` and
+/// `Enter` pick.
 const PICKED: Style = Style::new().add_modifier(Modifier::REVERSED);
 
 /// The style of the row of the new lines under the window of the log.
@@ -247,9 +249,15 @@ pub enum Key {
     Down,
     /// Send the line: `Enter` in the prompt.
     Send,
-    /// Put the first entry of the list of the names or of the issues in
+    /// Put the marked entry of the list of the names or of the issues in
     /// the line: `Tab` or `Enter` while the list shows.
     Pick,
+    /// Move the mark of the list to the entry before it: `↑` while the
+    /// list shows.
+    MarkUp,
+    /// Move the mark of the list to the next entry: `↓` while the list
+    /// shows.
+    MarkDown,
     /// Close the list of the names or of the issues: `Esc` while it
     /// shows.
     Close,
@@ -284,8 +292,9 @@ pub enum Scroll {
 /// 01M6Y1ES82XHFGANKZS7AF3CP2, 01M7FYVA218ARDXTFPWSZV6N4P). `None`
 /// for a key that the frame takes ([`super::input_of`]): `Alt-1` to
 /// `Alt-7`, `Tab`, `Shift-Tab` and `Ctrl-C` in the prompt, and each key
-/// of the frame in the log. While the list shows, `Tab` and `Enter` pick
-/// a name, and `Esc` closes the list. The wheel of the mouse scrolls the
+/// of the frame in the log. While the list shows, `↑` and `↓` move its
+/// mark (01M8MBSB7T52C7KS2ZVH0PQDP1), `Tab` and `Enter` pick the marked
+/// name, and `Esc` closes the list. The wheel of the mouse scrolls the
 /// log.
 ///
 /// ```
@@ -318,11 +327,13 @@ pub enum Scroll {
 /// assert_eq!(prompt(KeyCode::Tab), None);
 /// assert_eq!(key(KeyCode::Char('c'), KeyModifiers::CONTROL, Focus::Prompt), None);
 ///
-/// // While the list of the names shows, Tab and Enter pick, and Esc
-/// // closes it. Alt-Tab goes to the frame.
+/// // While the list of the names shows, ↑ and ↓ move the mark, Tab and
+/// // Enter pick, and Esc closes it. Alt-Tab goes to the frame.
 /// let listed = |code, modifiers| {
 ///     key_of(&Event::Key(KeyEvent::new(code, modifiers)), Focus::Prompt, true)
 /// };
+/// assert_eq!(listed(KeyCode::Up, none), Some(Key::MarkUp));
+/// assert_eq!(listed(KeyCode::Down, none), Some(Key::MarkDown));
 /// assert_eq!(listed(KeyCode::Tab, none), Some(Key::Pick));
 /// assert_eq!(listed(KeyCode::Enter, none), Some(Key::Pick));
 /// assert_eq!(listed(KeyCode::Esc, none), Some(Key::Close));
@@ -350,6 +361,8 @@ pub fn key_of(event: &Event, focus: Focus, listed: bool) -> Option<Key> {
                 (Focus::Prompt, KeyCode::Tab) if listed && !ctrl && !alt && !shift => Key::Pick,
                 (Focus::Prompt, KeyCode::Enter) if listed => Key::Pick,
                 (Focus::Prompt, KeyCode::Esc) if listed => Key::Close,
+                (Focus::Prompt, KeyCode::Up) if listed => Key::MarkUp,
+                (Focus::Prompt, KeyCode::Down) if listed => Key::MarkDown,
                 (Focus::Prompt, KeyCode::Char('a')) if ctrl && !alt => Key::Home,
                 (Focus::Prompt, KeyCode::Char('e')) if ctrl && !alt => Key::End,
                 (Focus::Prompt, KeyCode::Char('u')) if ctrl && !alt => Key::ClearBefore,
@@ -614,7 +627,7 @@ impl Prompt {
         self.byte(self.cursor)
     }
 
-    /// Puts the first name of `list` in the place of its word, and the
+    /// Puts the marked entry of `list` in the place of its word, and the
     /// cursor after it ([`List::pick`]).
     fn pick(&mut self, list: &List) {
         let (text, at) = list.pick(&self.text);
@@ -1138,7 +1151,7 @@ impl State {
     /// for c in "is #18".chars() {
     ///     state.on_key(Frame::Chat(Key::Type(c)));
     /// }
-    /// assert_eq!(state.chat().list().unwrap().first().text, "#1862");
+    /// assert_eq!(state.chat().list().unwrap().marked().text, "#1862");
     /// // A read that fails keeps the issues, and gives no note.
     /// state.chat_issues(vec![("o/riff".into(), Err("gh: HTTP 502".into()))]);
     /// assert!(state.chat().list().is_some());
@@ -1346,6 +1359,15 @@ impl State {
                 self.pick();
                 None
             }
+            Key::MarkUp | Key::MarkDown => {
+                if let Some(list) = self.chat.list() {
+                    match key {
+                        Key::MarkUp => self.chat.ahead.up(&list),
+                        _ => self.chat.ahead.down(&list),
+                    }
+                }
+                None
+            }
             Key::Close => {
                 let at = self.chat.prompt.at();
                 self.chat.ahead.close(self.chat.prompt.text(), at);
@@ -1365,7 +1387,7 @@ impl State {
         action
     }
 
-    /// `Tab` or `Enter` while the list of the names shows: the first
+    /// `Tab` or `Enter` while the list of the names shows: the marked
     /// name takes the place of the word ([`List::pick`]). A pick that
     /// makes the line longer than [`POST_MAX`] stays out, as a key does.
     fn pick(&mut self) {
@@ -1520,7 +1542,8 @@ pub(super) fn note(state: &State) -> Option<Row<'static>> {
 
 /// The keys of the key line of the Chat tab, with the key that a click
 /// on each presses (01M6VAZKG8FS4HEA9VSA4Z4YF1). While the list of the
-/// names shows, the keys of the list come first. In a wide tab with no
+/// names shows, the keys of the list come first, and `↑↓ move` names
+/// the keys of the mark (01M8MBSB7T52C7KS2ZVH0PQDP1). In a wide tab with no
 /// list, the prompt names the keys that delete text, and a click on them
 /// presses `Ctrl-L` (01M7FZAW2DT0KE72HB2VQ3SQBG).
 pub(super) fn keys(
@@ -1533,6 +1556,7 @@ pub(super) fn keys(
     match state.focus {
         Focus::Prompt if state.list().is_some() => {
             keys.push(("Tab", "pick", chat(Key::Pick)));
+            keys.push(("↑↓", "move", None));
             keys.push(("Esc", "close", chat(Key::Close)));
             keys.push(("Ctrl-C", "quit", Some(FrameKey::Quit)));
         }
@@ -1583,7 +1607,7 @@ pub const HELP: [(&str, &str); 12] = [
     ("/me TEXT", "send an action"),
     (
         "@, #",
-        "a list of names or issues: Tab or Enter picks, Esc closes",
+        "names or issues: ↑ ↓ move, Tab or Enter picks, Esc closes",
     ),
     ("a paste", "goes into the line, with its new lines"),
 ];
@@ -1629,12 +1653,13 @@ pub(super) fn place(state: &State, area: Rect, layout: Layout, view: &mut View) 
     // The list of the names or of the issues takes the last rows of the
     // log, under the text of the line. It leaves the log the rows of its
     // newest line, and one row at least: then it shows fewer entries,
-    // and the pick at least (01M6Z8AHH9FW3A3132YF8XH7R9).
+    // and the marked entry at least (01M6Z8AHH9FW3A3132YF8XH7R9,
+    // 01M8MBSB7T52C7KS2ZVH0PQDP1).
     let indent = super::view::width(MARK).min(area.width);
     let list = chat.list();
-    let listed = list
+    let mut listed = list
         .as_ref()
-        .map(|l| list_rows(l, usize::from(area.width - indent)))
+        .map(|l| list_rows(l, usize::from(indent), usize::from(area.width)))
         .unwrap_or_default();
     let newest = chat
         .entries
@@ -1678,8 +1703,11 @@ pub(super) fn place(state: &State, area: Rect, layout: Layout, view: &mut View) 
         line,
         line_top: shown.top,
     });
+    let mark = list.as_ref().map_or(0, |l| l.mark);
+    let skip = (mark + 1).saturating_sub(usize::from(over));
+    listed.drain(..skip.min(listed.len()));
     for (y, line) in (prompt - over..prompt).zip(listed) {
-        let place = Rect::new(area.x + indent, area.y + y, area.width - indent, 1);
+        let place = Rect::new(area.x, area.y + y, area.width, 1);
         view.rows.push(Placed { area: place, line });
     }
 
@@ -1697,11 +1725,14 @@ pub(super) fn place(state: &State, area: Rect, layout: Layout, view: &mut View) 
     });
 }
 
-/// The rows of the list of the names or of the issues, cut to `width`
-/// columns and of one width: the first entry, the pick of `Tab` and
-/// `Enter`, in reverse video, and the count of the other entries dim.
-fn list_rows(list: &List, width: usize) -> Vec<Row<'static>> {
-    let rows = list.rows(width);
+/// The rows of the list of the names or of the issues in `width`
+/// columns, each after `indent` columns: the rows cut to the rest and of
+/// one width. The marked entry, the pick of `Tab` and `Enter`, starts
+/// with `›` in the indent and is in reverse video
+/// (01M8MBSB7T52C7KS2ZVH0PQDP1), and the count of the other entries is
+/// dim.
+fn list_rows(list: &List, indent: usize, width: usize) -> Vec<Row<'static>> {
+    let rows = list.rows(width.saturating_sub(indent));
     let width = rows
         .iter()
         .map(|row| textwrap::core::display_width(row))
@@ -1712,11 +1743,17 @@ fn list_rows(list: &List, width: usize) -> Vec<Row<'static>> {
         .map(|(i, row)| {
             let pad = " ".repeat(width - textwrap::core::display_width(&row));
             let style = match i {
-                0 => PICKED,
+                i if i == list.mark => PICKED,
                 i if i >= list.entries.len() => DIM,
                 _ => Style::new(),
             };
-            Row::from(Span::styled(format!("{row}{pad}"), style))
+            // A tab of one column has no room for the mark.
+            let start = if indent > 1 { list.start(i) } else { "" };
+            let start = format!("{start:indent$}");
+            Row::from(vec![
+                Span::raw(start),
+                Span::styled(format!("{row}{pad}"), style),
+            ])
         })
         .collect()
 }
@@ -2694,10 +2731,10 @@ mod tests {
         // The list has 6 rows over the prompt of 5 rows.
         let (before, _) = drawn(&mut state, 80, 19);
         assert_eq!(before[5], " 13:12 <riff> #1608 merged");
-        assert_eq!(before[6], "  ann0  person   online");
+        assert_eq!(before[6], "› ann0  person   online");
         assert_eq!(before[11], "  and 2 more: type more letters");
         assert_eq!(before[16], "  the plan of wave 53 @");
-        assert_eq!(before[18], " Tab pick  Esc close  Ctrl-C quit");
+        assert_eq!(before[18], " Tab pick  ↑↓ move  Esc close  Ctrl-C quit");
 
         let plan = "the plan of wave 54: ".repeat(12);
         state.chat_came(said("13:20", MIKE_LEAD, &format!("{plan}end of the plan")));
@@ -2707,11 +2744,11 @@ mod tests {
             "{rows:#?}"
         );
         assert!(rows[6].ends_with("end of the plan"), "{rows:#?}");
-        assert_eq!(rows[7], "  ann0  person   online");
+        assert_eq!(rows[7], "› ann0  person   online");
         assert_eq!(rows[11], "  ann4  person   online");
         assert_eq!(rows[12..17], before[12..17]);
         let pick = view.rows.iter().find(|r| r.area.y == 7).unwrap();
-        assert_eq!(pick.line.spans[0].style, PICKED);
+        assert_eq!(pick.line.spans[1].style, PICKED);
 
         // In a tab of 12 rows, the prompt has 2 rows, and the list keeps
         // the pick only.
@@ -2721,7 +2758,7 @@ mod tests {
             "{rows:#?}"
         );
         assert!(rows[6].ends_with("end of the plan"), "{rows:#?}");
-        assert_eq!(rows[7], "  ann0  person   online");
+        assert_eq!(rows[7], "› ann0  person   online");
         assert_eq!(rows[9], "  the plan of wave 53 @");
         assert_eq!(rows[10], " Tab or Enter picks ann0. Esc closes the list.");
     }
@@ -3224,7 +3261,7 @@ mod tests {
         state.chat_came(names());
         type_in(&mut state, "ask @r");
         let (rows, view) = drawn(&mut state, 80, 24);
-        assert_eq!(rows[23], " Tab pick  Esc close  Ctrl-C quit");
+        assert_eq!(rows[23], " Tab pick  ↑↓ move  Esc close  Ctrl-C quit");
         send(
             &mut state,
             &view,
@@ -3358,7 +3395,7 @@ mod tests {
         " Enter send  Esc log  Ctrl-U/K/L clear  PgUp older  Alt-1..7 tab  Ctrl-C quit";
 
     /// `@r` shows the list of the names over the prompt, under the text
-    /// of the line: `riff` first, in reverse video, and the note line
+    /// of the line: `riff` first, marked, and the note line
     /// names the keys (01M6Y1EKGKNW2MH970PDF6PJK1,
     /// 01M6Y1ES82XHFGANKZS7AF3CP2). `Tab` completes the name, and opens
     /// no other tab. A name that is not in the list shows no list, and
@@ -3374,16 +3411,16 @@ mod tests {
             [
                 " 13:09 <riff> #1608: the verify passed; the merge waits for CI",
                 " 13:12 <riff> #1608 merged",
-                "  riff  project  online",
+                "› riff  project  online",
                 "  rita  person   offline",
                 "> ask @r",
                 " Tab or Enter picks riff. Esc closes the list.",
-                " Tab pick  Esc close  Ctrl-C quit",
+                " Tab pick  ↑↓ move  Esc close  Ctrl-C quit",
             ]
         );
         let row = |view: &View, y: u16| view.rows.iter().find(|r| r.area.y == y).cloned();
-        assert_eq!(row(&view, 19).unwrap().line.spans[0].style, PICKED);
-        assert_eq!(row(&view, 20).unwrap().line.spans[0].style, Style::new());
+        assert_eq!(row(&view, 19).unwrap().line.spans[1].style, PICKED);
+        assert_eq!(row(&view, 20).unwrap().line.spans[1].style, Style::new());
         assert_eq!(view.cursor, Some(Position::new(8, 21)));
 
         send(&mut state, &view, &press(KeyCode::Tab, KeyModifiers::NONE));
@@ -3436,7 +3473,7 @@ mod tests {
 
         type_in(&mut state, "and @b");
         let (rows, _) = drawn(&mut state, 80, 24);
-        assert_eq!(rows[20..22], ["  brett  person   online", "> @riff and @b"]);
+        assert_eq!(rows[20..22], ["› brett  person   online", "> @riff and @b"]);
         send(&mut state, &view, &esc);
         assert_eq!(state.chat().focus(), Focus::Prompt);
         assert_eq!(state.chat().list(), None);
@@ -3449,7 +3486,88 @@ mod tests {
         // A new word with `@` opens a list again.
         state.on_key(FrameKey::Chat(Key::Prompt));
         type_in(&mut state, " @b");
-        assert_eq!(state.chat().list().unwrap().first().name, "brett");
+        assert_eq!(state.chat().list().unwrap().marked().name, "brett");
+    }
+
+    /// 01M8MBSB7T52C7KS2ZVH0PQDP1: while the list shows, `↓` moves the
+    /// mark to the second name: its row starts with `›` in reverse video,
+    /// the note names it, and `Enter` puts it in the line. `↑` at the
+    /// first name and `↓` at the last name leave the mark. A new letter
+    /// puts the mark on the first name again. With no list, `↑` and `↓`
+    /// keep their old use: on an empty line, `↑` brings back the line
+    /// that you sent.
+    #[test]
+    fn the_arrows_move_the_mark_of_the_list_and_enter_picks_the_marked_name() {
+        let mut state = mock_up();
+        state.chat_came(names());
+        let (_, view) = drawn(&mut state, 80, 24);
+        let up = press(KeyCode::Up, KeyModifiers::NONE);
+        let down = press(KeyCode::Down, KeyModifiers::NONE);
+        let enter = press(KeyCode::Enter, KeyModifiers::NONE);
+        type_in(&mut state, "ask @r");
+        assert_eq!(
+            state.input(&down),
+            Some(Input::Key(FrameKey::Chat(Key::MarkDown)))
+        );
+        send(&mut state, &view, &up);
+        assert_eq!(state.chat().list().unwrap().marked().name, "riff");
+        send(&mut state, &view, &down);
+        let (rows, view) = drawn(&mut state, 80, 24);
+        assert_eq!(
+            rows[19..23],
+            [
+                "  riff  project  online",
+                "› rita  person   offline",
+                "> ask @r",
+                " Tab or Enter picks rita. Esc closes the list.",
+            ]
+        );
+        let row = |view: &View, y: u16| view.rows.iter().find(|r| r.area.y == y).cloned();
+        assert_eq!(row(&view, 19).unwrap().line.spans[1].style, Style::new());
+        assert_eq!(row(&view, 20).unwrap().line.spans[1].style, PICKED);
+        send(&mut state, &view, &down);
+        assert_eq!(state.chat().list().unwrap().marked().name, "rita");
+        send(&mut state, &view, &enter);
+        assert_eq!(state.chat().prompt().text(), "ask @rita ");
+
+        // A new letter puts the mark on the first name again.
+        type_in(&mut state, "and @r");
+        send(&mut state, &view, &down);
+        assert_eq!(state.chat().list().unwrap().marked().name, "rita");
+        type_in(&mut state, "i");
+        assert_eq!(state.chat().list().unwrap().marked().name, "riff");
+
+        // With no list, ↑ and ↓ keep their old use.
+        state.on_key(FrameKey::Chat(Key::ClearLine));
+        type_in(&mut state, "hi all");
+        assert_eq!(
+            state.input(&down),
+            Some(Input::Key(FrameKey::Chat(Key::Down)))
+        );
+        state.on_key(FrameKey::Chat(Key::Send));
+        send(&mut state, &view, &up);
+        assert_eq!(state.chat().prompt().text(), "hi all");
+        send(&mut state, &view, &down);
+        assert_eq!(state.chat().prompt().text(), "");
+    }
+
+    /// 01M8MBSB7T52C7KS2ZVH0PQDP1: in a short tab, the list shows fewer
+    /// names, and the marked name at least.
+    #[test]
+    fn a_short_tab_shows_the_marked_name() {
+        let mut state = mock_up();
+        state.chat_came(seven_names());
+        type_in(&mut state, "@");
+        let (_, view) = drawn(&mut state, 80, 10);
+        for _ in 0..3 {
+            send(&mut state, &view, &press(KeyCode::Down, KeyModifiers::NONE));
+        }
+        let (rows, _) = drawn(&mut state, 80, 10);
+        assert!(
+            rows.iter().any(|r| r == "› ann3  person   online"),
+            "{rows:#?}"
+        );
+        assert!(!rows.iter().any(|r| r.contains("ann0")), "{rows:#?}");
     }
 
     /// A read of the open issues of riff, the repository of the working
@@ -3490,7 +3608,7 @@ mod tests {
     }
 
     /// `#186` shows the open issues over the prompt, the newest first,
-    /// the first in reverse video and each row cut to the width of the
+    /// the first one marked and each row cut to the width of the
     /// tab, and `Tab` puts `#1862 ` (01M74CX2V9YAF0KFPJDRM4DA83,
     /// 01M74CX9H7WT1T4EN70AVD2TGZ, 01M74CXE1703NASW3BWWA6ESGY). An issue
     /// of another repository puts `OWNER/REPO#N`. `Esc` closes the list,
@@ -3506,16 +3624,16 @@ mod tests {
             rows[18..24],
             [
                 " 13:12 <riff> #1608 merged",
-                "  #1862  riff  Projects A: riff-server keeps the projects of the riff",
+                "› #1862  riff  Projects A: riff-server keeps the projects of the riff",
                 "  #1860  riff  Pick an issue with #: the type-ahead of the open issues in riff …",
                 "> is #186",
                 " Tab or Enter picks #1862. Esc closes the list.",
-                " Tab pick  Esc close  Ctrl-C quit",
+                " Tab pick  ↑↓ move  Esc close  Ctrl-C quit",
             ]
         );
         let row = |view: &View, y: u16| view.rows.iter().find(|r| r.area.y == y).cloned();
-        assert_eq!(row(&view, 19).unwrap().line.spans[0].style, PICKED);
-        assert_eq!(row(&view, 20).unwrap().line.spans[0].style, Style::new());
+        assert_eq!(row(&view, 19).unwrap().line.spans[1].style, PICKED);
+        assert_eq!(row(&view, 20).unwrap().line.spans[1].style, Style::new());
 
         send(&mut state, &view, &press(KeyCode::Tab, KeyModifiers::NONE));
         assert_eq!(state.tab(), Tab::Chat);

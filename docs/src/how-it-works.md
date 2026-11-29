@@ -5243,27 +5243,42 @@ Then type `is #12 done? @r`:
 
 ```text
 [riff] > is #12 done? @r
-  riff  project  online
+› riff  project  online
   rita  person   offline
   Tab or Enter picks riff. Esc closes the list.
 ```
 
+The mark `›` is on the first name. Press `↓` to move the mark to
+`rita`. The last row names the marked name:
+
+```text
+[riff] > is #12 done? @r
+  riff  project  online
+› rita  person   offline
+  Tab or Enter picks rita. Esc closes the list.
+```
+
 | Key | Does |
 |---|---|
-| `Tab`, `Enter` | Put the first name of the list in the line, with a space after it. |
+| `↓`, `↑` | Move the mark to the next name or to the name before it. At the last name and at the first name, the mark stays. |
+| `Tab`, `Enter` | Put the marked name in the line, with a space after it. |
 | `Esc` | Close the list. It stays closed until the cursor leaves the word. |
 
-The list does not stop your keys, and it is not text of the line: `→`
-puts none of it in the line. To get another name of the list, type more
-of its letters. A name that is not in the list goes as you typed
-it: riff-server finds each name when it gets the line. The Chat tab of
-the TUI has the same list (see "Pick a name in the Chat tab").
+A new letter or a delete in the word makes a new list, with the mark
+on its first name. With no list, `↑` and `↓` do their usual work: see
+"Send a line again". The list does not stop your keys, and it is not
+text of the line: `→` puts none of it in the line. A name that is not
+in the list goes as you typed it: riff-server finds each name when it
+gets the line. The Chat tab of the TUI has the same list (see "Pick a
+name in the Chat tab").
 
 ```mermaid
 stateDiagram-v2
     [*] --> Typing
     Typing --> List: @ and letters that fit a name
-    List --> Typing: Tab or Enter puts the name in the line
+    List --> List: ↓ or ↑ moves the mark
+    List --> List: a new letter puts the mark on the first name
+    List --> Typing: Tab or Enter puts the marked name in the line
     List --> Closed: Esc
     Closed --> Typing: the cursor leaves the word
 ```
@@ -5286,16 +5301,17 @@ Then type `is #186`:
 
 ```text
 [riff] > is #186
-  #1862  riff  Projects A: riff-server keeps the projects of the riff
+› #1862  riff  Projects A: riff-server keeps the projects of the riff
   #1860  riff  Pick an issue with #: the type-ahead of the open issues in riff …
   Tab or Enter picks #1862. Esc closes the list.
 ```
 
-`Tab` or `Enter` puts `#1862` in the line, with a space after it. For an
-issue of another repository, it puts `OWNER/REPO#N`, for example
-`como-technologies/strata#12`. `Esc` and the other keys work as for a
-name (see "Pick a name with @"). When the digits are the whole number
-of the one issue that fits, no list shows.
+`Tab` or `Enter` puts the marked issue, `#1862`, in the line, with a
+space after it. `↓` moves the mark to `#1860`. For an issue of another
+repository, the pick puts `OWNER/REPO#N`, for example
+`como-technologies/strata#12`. `↑`, `Esc` and the other keys work as
+for a name (see "Pick a name with @"). When the digits are the whole
+number of the one issue that fits, no list shows.
 
 The issues come from `gh`: the open issues of the repository of each
 live session, and of the repository of the folder where you start the
@@ -5483,16 +5499,16 @@ until you send the next line.
 
 | Key | Does |
 |---|---|
-| `Enter` | Send the line. While a list of names or issues shows: pick the first one. |
+| `Enter` | Send the line. While a list of names or issues shows: pick the marked one. |
 | `Esc` | Leave the prompt. Then the keys of the TUI work: `1` to `7`, `?` and `q`. While a list of names or issues shows: close the list. |
 | `i`, `Enter` | Go back to the prompt. |
-| `↑`, `↓` | Move the cursor one row in a long line. On the first row, `↑` goes to the start of the line, and on the last row, `↓` goes to the end. `↑` brings back a line that you sent only on an empty line: see "Send a line again". Out of the prompt: scroll one row. |
+| `↑`, `↓` | Move the cursor one row in a long line. On the first row, `↑` goes to the start of the line, and on the last row, `↓` goes to the end. `↑` brings back a line that you sent only on an empty line: see "Send a line again". While a list of names or issues shows: move the mark. Out of the prompt: scroll one row. |
 | `←`, `→` | Move the cursor one character, also over the end of a row. |
 | `Home`, `End` | Go to the start or the end of the line. At the end of the line, `End` shows the newest line. Out of the prompt: show the oldest or the newest line. |
 | `Ctrl-U`, `Ctrl-K`, `Ctrl-L` | Delete the text before the cursor, after it, or the whole line: see "Clear the line in the Chat tab". |
 | `PgUp`, `PgDn` | Show older or newer lines. |
 | `g`, `G` | Out of the prompt: show the oldest or the newest line. |
-| `Alt-1` to `Alt-7`, `Tab` | Open another tab, also from the prompt. While a list of names or issues shows, `Tab` picks the first one. |
+| `Alt-1` to `Alt-7`, `Tab` | Open another tab, also from the prompt. While a list of names or issues shows, `Tab` picks the marked one. |
 | `Ctrl-C` | End the TUI. The sessions go on. |
 | a paste | Put the text in the line at the cursor, with its new lines. Also from the log. |
 | `@` | Show the list of the names: see "Pick a name in the Chat tab". |
@@ -5623,20 +5639,37 @@ riff
 
 ```text
  13:12 <riff> #1608 merged
-  riff  project  online
+› riff  project  online
   rita  person   offline
 > ask @r
  Tab or Enter picks riff. Esc closes the list.
- Tab pick  Esc close  Ctrl-C quit
+ Tab pick  ↑↓ move  Esc close  Ctrl-C quit
 ```
+
+The marked name starts with `›` and is in reverse video. Press `↓` to
+move the mark to `rita`:
+
+```text
+ 13:12 <riff> #1608 merged
+  riff  project  online
+› rita  person   offline
+> ask @r
+ Tab or Enter picks rita. Esc closes the list.
+ Tab pick  ↑↓ move  Esc close  Ctrl-C quit
+```
+
+| Key | Does |
+|---|---|
+| `↓`, `↑` | Move the mark to the next name or to the name before it. At the last name and at the first name, the mark stays. |
+| `Tab`, `Enter` | Put the marked name in the line, with a space after it. |
+| `Esc` | Close the list. The prompt keeps the focus. A second `Esc` leaves the prompt. |
 
 The list takes the last rows of the log, over the prompt, but no row of
 the newest line. In a short terminal, the list shows fewer names, and
-the first name at least. The first name is in reverse video: `Tab` or
-`Enter` puts it in the line. `Esc`
-closes the list, and the prompt keeps the focus. A second `Esc` leaves
-the prompt. With no list, `Tab` opens the next tab, and `Enter` sends
-the line.
+the marked name at least. A new letter or a delete in the word puts the
+mark on the first name again. With no list, `↑` and `↓` move the
+cursor or bring back a line that you sent, `Tab` opens the next tab,
+and `Enter` sends the line.
 
 #### Pick an issue in the Chat tab
 
@@ -5650,17 +5683,18 @@ riff
 
 ```text
  13:12 <riff> #1608 merged
-  #1862  riff  Projects A: riff-server keeps the projects of the riff
+› #1862  riff  Projects A: riff-server keeps the projects of the riff
   #1860  riff  Pick an issue with #: the type-ahead of the open issues in riff …
 > is #186
  Tab or Enter picks #1862. Esc closes the list.
- Tab pick  Esc close  Ctrl-C quit
+ Tab pick  ↑↓ move  Esc close  Ctrl-C quit
 ```
 
 The list shows over the prompt, as the list of the names does, and each
-row is cut to the width of the tab. The first issue is in reverse
-video: `Tab` or `Enter` puts `#1862` in the line, with a space after
-it. `Esc` closes the list. While the Chat tab shows, the TUI reads the
+row is cut to the width of the tab. The keys are the same: `↓` and `↑`
+move the mark, and `Tab` or `Enter` puts the marked issue, here
+`#1862`, in the line, with a space after it. `Esc` closes the list.
+While the Chat tab shows, the TUI reads the
 open issues from `gh` each minute. The list has the issues of the
 repository of each live session, and of the repository of the folder
 where you start the TUI.

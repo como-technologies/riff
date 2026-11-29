@@ -1292,10 +1292,10 @@ async fn at_in_the_chat_tab_shows_the_names_and_tab_completes_one() {
         .await;
     assert_eq!(
         rows[20..22],
-        ["  riff  project  online", "> @r"],
+        ["› riff  project  online", "> @r"],
         "{rows:#?}"
     );
-    assert_eq!(rows[23], " Tab pick  Esc close  Ctrl-C quit");
+    assert_eq!(rows[23], " Tab pick  ↑↓ move  Esc close  Ctrl-C quit");
     tty.press("\t").await;
     let rows = tty.shows(|rows| rows[21] == "> @riff").await;
     assert_eq!(
@@ -1346,13 +1346,13 @@ async fn hash_in_the_chat_tab_shows_the_open_issues_and_tab_puts_one() {
     assert_eq!(
         rows[19..22],
         [
-            "  #1862  riff  Projects A: riff-server keeps the projects of the riff",
+            "› #1862  riff  Projects A: riff-server keeps the projects of the riff",
             "  #1860  riff  Pick an issue with #",
             "> is #186",
         ],
         "{rows:#?}"
     );
-    assert_eq!(rows[23], " Tab pick  Esc close  Ctrl-C quit");
+    assert_eq!(rows[23], " Tab pick  ↑↓ move  Esc close  Ctrl-C quit");
     tty.press("\t").await;
     let rows = tty.shows(|rows| rows[21] == "> is #1862").await;
     assert_eq!(rows[20], "", "{rows:#?}");
@@ -1369,6 +1369,62 @@ async fn hash_in_the_chat_tab_shows_the_open_issues_and_tab_puts_one() {
         calls.contains("api -i repos/como-technologies/riff/issues?state=open"),
         "{calls}"
     );
+    tty.press("\x03").await;
+    assert_eq!(tty.exits().await, Some(0));
+}
+
+/// In the Chat tab, `↓` moves the mark of the list of `#186` to #1860,
+/// the second issue, and `Enter` puts `#1860 ` in the line
+/// (01M8MBSB7T52C7KS2ZVH0PQDP1). `↑` moves the mark back. With no
+/// list, `↑` on an empty line brings back the sent line, as before.
+#[tokio::test]
+async fn the_arrows_move_the_mark_of_the_list_in_the_chat_tab_and_enter_picks_it() {
+    let server = crate::common::start_signed().await;
+    let bin = tempfile::tempdir().unwrap();
+    isolated::write_program(bin.path().join("gh"), crate::common::ISSUES_GH);
+    let mut tty = Tty::start_in(
+        crate::common::clone_of("como-technologies/riff"),
+        &server,
+        "brett",
+        "thelio",
+        true,
+        &[("PATH", crate::common::path_with(bin.path()))],
+    );
+    let marked = |number: &'static str| {
+        move |rows: &[String]| {
+            rows[21] == "> is #186"
+                && rows[22] == format!(" Tab or Enter picks #{number}. Esc closes the list.")
+        }
+    };
+    tty.shows(|rows| rows[0].starts_with("[1 Sessions]")).await;
+    tty.press("2").await;
+    tty.shows(|rows| rows[21] == ">").await;
+    tty.press("is #186").await;
+    tty.shows(marked("1862")).await;
+    tty.press("\x1b[B").await;
+    let rows = tty.shows(marked("1860")).await;
+    assert_eq!(
+        rows[19..21],
+        [
+            "  #1862  riff  Projects A: riff-server keeps the projects of the riff",
+            "› #1860  riff  Pick an issue with #",
+        ],
+        "{rows:#?}"
+    );
+    tty.press("\x1b[A").await;
+    tty.shows(marked("1862")).await;
+    tty.press("\x1b[B").await;
+    tty.shows(marked("1860")).await;
+    tty.press("\r").await;
+    tty.shows(|rows| rows[21] == "> is #1860").await;
+    tty.press("done?\r").await;
+    tty.shows(|rows| rows.iter().any(|r| r.ends_with("<brett> is #1860 done?")))
+        .await;
+
+    // With no list, ↑ brings back the sent line.
+    tty.shows(|rows| rows[21] == ">").await;
+    tty.press("\x1b[A").await;
+    tty.shows(|rows| rows[21] == "> is #1860 done?").await;
     tty.press("\x03").await;
     assert_eq!(tty.exits().await, Some(0));
 }

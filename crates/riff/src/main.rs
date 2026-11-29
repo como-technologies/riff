@@ -180,8 +180,8 @@ enum Command {
     /// Ctrl-C exits.
     ///
     /// In a terminal, @ and the first letters of a name show the names of
-    /// the chat under the prompt. Tab or Enter picks the first name, and
-    /// Esc closes the list.
+    /// the chat under the prompt. ↓ and ↑ move the mark (›), Tab or Enter
+    /// picks the marked name, and Esc closes the list.
     ///
     /// A line for you is a highlight: it names you (@USER, or USER: at the
     /// start), it is a direct line to you, it holds a word of your list,

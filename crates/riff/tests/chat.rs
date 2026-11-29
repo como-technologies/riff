@@ -619,28 +619,12 @@ fn the_book_shows_how_to_chat() {
 #[test]
 fn the_book_shows_how_to_pick_an_issue() {
     let page = crate::book::page("how-it-works.md");
-    // The text of the part under `heading`, up to the next heading of
-    // its level or a higher one.
-    let part = |heading: &str| {
-        let start = page
-            .find(&format!("\n{heading}\n"))
-            .unwrap_or_else(|| panic!("{heading} has its own heading"));
-        let level = heading.split(' ').next().unwrap().len();
-        let rest = &page[start + heading.len() + 2..];
-        let end = rest
-            .match_indices("\n#")
-            .find(|(at, _)| {
-                let hashes = rest[at + 1..].chars().take_while(|c| *c == '#').count();
-                hashes <= level && rest[at + 1 + hashes..].starts_with(' ')
-            })
-            .map_or(rest.len(), |(at, _)| at);
-        (start, rest[..end].to_owned())
-    };
+    let part = |heading: &str| part_of(&page, heading);
     let (name, _) = part("### Pick a name with @");
     let (issue, text) = part("### Pick an issue with #");
     assert!(name < issue, "next to Pick a name with @");
     assert!(text.contains("```sh\nriff chat\n```"), "{text}");
-    assert!(text.contains("[riff] > is #186\n  #1862  riff  "), "{text}");
+    assert!(text.contains("[riff] > is #186\n› #1862  riff  "), "{text}");
     assert!(text.contains("Tab or Enter picks #1862."), "{text}");
     assert!(text.contains("`OWNER/REPO#N`"), "{text}");
     let (name, _) = part("#### Pick a name in the Chat tab");
@@ -655,6 +639,50 @@ fn the_book_shows_how_to_pick_an_issue() {
         ),
         "{tui}"
     );
+}
+
+/// The text of the part of `page` under `heading`, up to the next
+/// heading of its level or a higher one, and the byte of the heading.
+fn part_of(page: &str, heading: &str) -> (usize, String) {
+    let start = page
+        .find(&format!("\n{heading}\n"))
+        .unwrap_or_else(|| panic!("{heading} has its own heading"));
+    let level = heading.split(' ').next().unwrap().len();
+    let rest = &page[start + heading.len() + 2..];
+    let end = rest
+        .match_indices("\n#")
+        .find(|(at, _)| {
+            let hashes = rest[at + 1..].chars().take_while(|c| *c == '#').count();
+            hashes <= level && rest[at + 1 + hashes..].starts_with(' ')
+        })
+        .map_or(rest.len(), |(at, _)| at);
+    (start, rest[..end].to_owned())
+}
+
+/// How It Works says how the arrows move the mark of the list
+/// (01M8MBSB7T52C7KS2ZVH0PQDP1): "Pick a name with @" and "Pick a name
+/// in the Chat tab" each have a row for `↓` and `↑` in their table of
+/// the keys, and an example with the mark on the second name.
+#[test]
+fn the_book_shows_how_to_move_the_mark_of_the_list() {
+    let page = crate::book::page("how-it-works.md");
+    let row = "| `↓`, `↑` | Move the mark to the next name or to the name before it.";
+    let (_, text) = part_of(&page, "### Pick a name with @");
+    assert!(text.contains(row), "{text}");
+    assert!(
+        text.contains(
+            "[riff] > is #12 done? @r\n  riff  project  online\n› rita  person   offline\n  \
+             Tab or Enter picks rita."
+        ),
+        "{text}"
+    );
+    let (_, text) = part_of(&page, "#### Pick a name in the Chat tab");
+    assert!(text.contains(row), "{text}");
+    assert!(
+        text.contains("  riff  project  online\n› rita  person   offline\n> ask @r\n"),
+        "{text}"
+    );
+    assert!(text.contains("Tab pick  ↑↓ move  Esc close"), "{text}");
 }
 
 /// How It Works has the how-to of a highlight: its own heading, each key
@@ -1435,7 +1463,7 @@ async fn in_a_terminal_at_shows_the_names_and_tab_completes_one() {
     let note = "  Tab or Enter picks riff. Esc closes the list.";
     let listed = |rows: &[String]| {
         rows.last().is_some_and(|row| row == note)
-            && rows.iter().any(|row| row.starts_with("  riff  project"))
+            && rows.iter().any(|row| row.starts_with("› riff  project"))
     };
     let prompt = |text: &str| {
         let want = format!("{PROMPT}{text}").trim_end().to_owned();
@@ -1516,7 +1544,7 @@ async fn in_a_terminal_the_right_arrow_puts_none_of_the_list_in_the_line() {
     mike.press("\x1b[C").await;
     let rows = mike.shows(listed("hi @r")).await;
     assert!(
-        rows.iter().any(|row| row == "  riff  project  online"),
+        rows.iter().any(|row| row == "› riff  project  online"),
         "{rows:#?}"
     );
     // The line is still `hi @r`: Enter picks the name, and sends nothing.
@@ -1551,7 +1579,7 @@ async fn in_a_terminal_hash_shows_the_open_issues_and_tab_puts_one() {
             && rows[rows.len() - 4..]
                 == [
                     format!("{PROMPT}is #186"),
-                    "  #1862  riff  Projects A: riff-server keeps the projects of the riff".into(),
+                    "› #1862  riff  Projects A: riff-server keeps the projects of the riff".into(),
                     "  #1860  riff  Pick an issue with #".into(),
                     "  Tab or Enter picks #1862. Esc closes the list.".into(),
                 ]
@@ -1589,6 +1617,71 @@ async fn in_a_terminal_hash_shows_the_open_issues_and_tab_puts_one() {
         calls.contains("api -i repos/como-technologies/riff/issues?state=open"),
         "{calls}"
     );
+}
+
+/// `↓` moves the mark of the list of `#186` to #1860, the second issue,
+/// and `Enter` puts `#1860 ` in the line (01M8MBSB7T52C7KS2ZVH0PQDP1).
+/// `↑` moves the mark back. With no list, `↑` on an empty line brings
+/// back the sent line, as before.
+#[tokio::test]
+async fn in_a_terminal_the_arrows_move_the_mark_of_the_list_and_enter_picks_it() {
+    let server = crate::common::start_signed().await;
+    let bin = tempfile::tempdir().unwrap();
+    isolated::write_program(bin.path().join("gh"), crate::common::ISSUES_GH);
+    let path = crate::common::path_with(bin.path());
+    let clone = crate::common::clone_of("como-technologies/riff");
+    let riff = Isolated::shared().tokio_riff();
+    let env = [("PATH", path.as_str())];
+    let mut mike = Tty::start_at(clone, &server, "mike", "thelio", riff, "", &env).await;
+    let mut brett = Client::start(&server, "brett", "heron", &[]).await;
+    let marked = |number: &'static str| {
+        move |rows: &[String]| {
+            let note = format!("  Tab or Enter picks #{number}. Esc closes the list.");
+            let mark = format!("› #{number}  riff");
+            rows.last().is_some_and(|row| *row == note)
+                && rows.iter().any(|row| row.starts_with(&mark))
+        }
+    };
+    let prompt = |text: &str| {
+        let want = format!("{PROMPT}{text}").trim_end().to_owned();
+        move |rows: &[String]| rows.last().is_some_and(|row| *row == want)
+    };
+
+    // The chat reads the issues after its start, and a key shows the
+    // list: type the word again until the list shows.
+    let span = Span::start();
+    loop {
+        mike.keys("is #186").await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if marked("1862")(&mike.rows()) {
+            break;
+        }
+        assert!(span.within(WAIT), "the list in time: {:#?}", mike.rows());
+        // Ctrl-U: the line goes.
+        mike.keys("\x15").await;
+    }
+    mike.press("\x1b[B").await;
+    let rows = mike.shows(marked("1860")).await;
+    assert!(
+        rows.iter()
+            .any(|row| row
+                == "  #1862  riff  Projects A: riff-server keeps the projects of the riff"),
+        "{rows:#?}"
+    );
+    mike.press("\x1b[A").await;
+    mike.shows(marked("1862")).await;
+    mike.press("\x1b[B").await;
+    mike.shows(marked("1860")).await;
+    mike.keys("\r").await;
+    mike.shows(prompt("is #1860 ")).await;
+    mike.keys("done?\r").await;
+    let line = brett.shows("done?").await;
+    assert!(is_line(&line, "mike", "is #1860 done?"), "{line:?}");
+
+    // With no list, ↑ brings back the sent line.
+    mike.shows(prompt("")).await;
+    mike.press("\x1b[A").await;
+    mike.shows(prompt("is #1860 done?")).await;
 }
 
 /// A server that names a build and holds each post for `wait`: the

@@ -3859,8 +3859,8 @@
   case. It shows at most five names, each with its kind and `online` or
   `offline`, and the number of the others. With no name, or when the
   word is the one name of the list already, no list shows. `Tab` or
-  `Enter` puts the first name of the list in the place of the word, with
-  a space after it at the end of the line. `Esc` closes the list until
+  `Enter` puts a name of the list in the place of the word, with a
+  space after it at the end of the line. `Esc` closes the list until
   the cursor leaves the word. The list never stops a key or a line: a
   line with a name that is not in the list posts as it is.
 - **01M6Y1EKKCCZ5215V49Z5T3HKH** `riff chat` reads the names of the chat
@@ -3977,6 +3977,23 @@
   unread that it read before. The checkpoint keeps the mark. A cursor of
   a checkpoint with no mark counts as set by a read. This supersedes
   01M7AYPPAT8C40NJQSSTGHZVP1 in part.
+- **01M8MBSB7T52C7KS2ZVH0PQDP1** While a list of
+  01M6Y1EKGKNW2MH970PDF6PJK1 or of 01M74CX2V9YAF0KFPJDRM4DA83 shows in
+  `riff chat` or in the Chat tab of the TUI, one entry of the list has
+  the mark. A new list has the mark on its first entry. `↓` moves the
+  mark to the next entry, and `↑` to the entry before it. At the last
+  and at the first entry, the mark stays. `Tab` or `Enter` puts the
+  marked entry in the place of the word, and the note names it: `Tab or
+  Enter picks NAME. Esc closes the list.` The row of the marked entry
+  starts with `›`, and in the Chat tab it is in reverse video. When
+  the rows of the Chat tab are few, the list shows the marked entry at
+  least. While the list shows, the key line of the Chat tab has `↑↓
+  move`. A new letter or a delete in the word, and a move of the cursor
+  out of the word, put the mark on the first entry again. With no list,
+  `↑` and `↓` work as 01M6Y8N8W5RE5H6MW3TNDH5BSY says. Supersedes
+  01M6Y1EKGKNW2MH970PDF6PJK1, 01M6Y1ES82XHFGANKZS7AF3CP2,
+  01M6Z8AHH9FW3A3132YF8XH7R9, 01M74CXE1703NASW3BWWA6ESGY and
+  01M6Y8N8W5RE5H6MW3TNDH5BSY in part.
 
 ## Security
 
@@ -10492,25 +10509,25 @@ that builds it merges.
   of the last action for a line that the chat does not send. The note of
   the prompt says why, and it goes with the line: no old note shows
   under an empty prompt or in another tab.
-- **01M6Y8N8W5RE5H6MW3TNDH5BSY** `↑` and `↓` in the line of the Chat
-  tab and of `riff chat` never put a sent line in place of a typed text.
-  On the first row of a line with text, `↑` moves the cursor to the
-  start of the line, and on the last row `↓` moves it to the end. On
-  an empty line, `↑` brings back the last line that you sent. While a
-  sent line shows as it came back, `↑` on its first row brings back
-  the line before it, and `↓` on its last row the line after it, or
-  after the last one an empty line. A change to a sent line that came
-  back makes it a typed text. In `riff chat`, a new line of a paste
-  starts a row, and a long line is one row. Supersedes
-  01M6XXDDYQG7M6WYNRXP35DZ1Y in part.
+- **01M6Y8N8W5RE5H6MW3TNDH5BSY** With no list of the type-ahead, `↑`
+  and `↓` in the line of the Chat tab and of `riff chat` never put a
+  sent line in place of a typed text. On the first row of a line with
+  text, `↑` moves the cursor to the start of the line, and on the last
+  row `↓` moves it to the end. On an empty line, `↑` brings back the
+  last line that you sent. While a sent line shows as it came back, `↑`
+  on its first row brings back the line before it, and `↓` on its last
+  row the line after it, or after the last one an empty line. A change
+  to a sent line that came back makes it a typed text. In `riff chat`, a
+  new line of a paste starts a row, and a long line is one row.
+  Supersedes 01M6XXDDYQG7M6WYNRXP35DZ1Y in part.
 - **01M6Y1ES82XHFGANKZS7AF3CP2** While the list of the names of
   01M6Y1EKGKNW2MH970PDF6PJK1 shows in the Chat tab, its rows take the
-  last rows of the log over the prompt, the first name is in reverse
-  video, and the note line says `Tab or Enter picks NAME. Esc closes the
-  list.` Then `Tab` and `Enter` pick the name, and `Esc` closes the list
-  and the focus stays in the prompt. With no list, `Tab` in the prompt
-  opens the next tab, and `Esc` moves the focus to the log. Supersedes
-  01M6VG1PA4PM47777ZT4PNGETF in part: `Tab` and `Esc` in the prompt.
+  last rows of the log over the prompt, and the note line says `Tab or
+  Enter picks NAME. Esc closes the list.` Then `Tab` and `Enter` pick
+  the name, and `Esc` closes the list and the focus stays in the prompt.
+  With no list, `Tab` in the prompt opens the next tab, and `Esc` moves
+  the focus to the log. Supersedes 01M6VG1PA4PM47777ZT4PNGETF in part:
+  `Tab` and `Esc` in the prompt.
 - **01M6YPYTW6CVCDBZ9631CFXQBJ** The Waves tab shows an item whose
   verify or rebase waits for another pull request as a verify row. Its
   column of the pull request is PR #P after #N, where N is the number of
@@ -10525,8 +10542,7 @@ that builds it merges.
 - **01M6Z8AHH9FW3A3132YF8XH7R9** While the prompt or the list of the
   names takes rows, the newest line of the log of the Chat tab stays in
   sight. The list takes no row of the newest line, and the log keeps one
-  row at least. When the rows are few, the list shows fewer names, and
-  the first name at least.
+  row at least. When the rows are few, the list shows fewer names.
 - **01M748V7Y8DQPCQJ9D2Q7HKB76** A TUI that runs keeps its build until
   it starts again. At each look, the TUI reads the build of the riff
   file at the path of its own binary: it runs that file with `--version`
@@ -10538,8 +10554,8 @@ that builds it merges.
 - **01M74CXE1703NASW3BWWA6ESGY** The list of the issues of
   01M74CX2V9YAF0KFPJDRM4DA83 shows in the Chat tab as the list of the
   names does (01M6Y1ES82XHFGANKZS7AF3CP2, 01M6Z8AHH9FW3A3132YF8XH7R9):
-  over the prompt, the first issue in reverse video, and each row cut to
-  the width of the tab. The help popup of the Chat tab has the key `#`.
+  over the prompt, and each row cut to the width of the tab. The help
+  popup of the Chat tab has the key `#`.
 - **01M75N6YNHQQHGS0VGKTKSNJTR** With no open release that has a line,
   the TUI and `riff who` show in the same place the line `Wave N is
   complete: the release waits for its cut` while the current wave of a
